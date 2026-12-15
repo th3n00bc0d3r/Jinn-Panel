@@ -1495,9 +1495,14 @@ function staticServerSync(string $username, string $lu, array $domains): void
     }
     lchown($cacheBase, $lu);
     lchgrp($cacheBase, $lu);
+    $pw = posix_getpwnam($lu);
     foreach ($domains as $d) {
         if (!is_dir("$cacheBase/$d")) {
             runAs($lu, ['mkdir', '-m', '0700', "$cacheBase/$d"]);
+        } elseif ($pw !== false && fileowner("$cacheBase/$d") !== $pw['uid']) {
+            // Someone else's (e.g. nginx run as root by hand chowns its cache to
+            // the "nginx" user): the account's server could no longer read it.
+            run('chown -R -P ' . escapeshellarg("$lu:$lu") . ' ' . escapeshellarg("$cacheBase/$d"));
         }
     }
     runAs($lu, ['mkdir', '-p', '-m', '0700', ACCOUNT_HOME . "/$username/tmp/nginx"]);
@@ -1529,6 +1534,20 @@ function staticServerSync(string $username, string $lu, array $domains): void
     }
 }
 
+/**
+ * A domain's cache zone name, made from the domain so it never changes.
+ * Zones used to be numbered by position (jp0, jp1, ...): adding or removing
+ * a domain renumbered the others, and nginx refuses a reload that points an
+ * existing zone name at another folder ("cache jp4 uses the .../b path
+ * while previously it used the .../a path"). systemctl reload only sends
+ * the signal, so nothing saw the failure: the old config kept running and
+ * the new domain's static files were never served.
+ */
+function staticZone(string $domain): string
+{
+    return 'jp_' . substr(hash('sha256', strtolower($domain)), 0, 16);
+}
+
 /** @param list<string> $domains */
 function staticConfig(string $username, array $domains): string
 {
@@ -1538,9 +1557,10 @@ function staticConfig(string $username, array $domains): string
     $alt = implode('|', array_map(fn($d) => preg_quote($d, '/'), $domains));
     $zones = '';
     $zoneMap = '';
-    foreach (array_values($domains) as $i => $d) {
-        $zones .= "    proxy_cache_path $cache/$d levels=1:2 keys_zone=jp$i:2m max_size=32m inactive=7d use_temp_path=off;\n";
-        $zoneMap .= "        \"~^/var/www/" . preg_quote($d, '/') . "(/|\$)\" jp$i;\n";
+    foreach ($domains as $d) {
+        $z = staticZone($d);
+        $zones .= "    proxy_cache_path $cache/$d levels=1:2 keys_zone=$z:2m max_size=32m inactive=7d use_temp_path=off;\n";
+        $zoneMap .= "        \"~^/var/www/" . preg_quote($d, '/') . "(/|\$)\" $z;\n";
     }
     return <<<CONF
     # Managed by JinnPanel (hostpanel-worker staticServerSync) - edits are overwritten.
