@@ -1507,7 +1507,13 @@ function staticServerSync(string $username, string $lu, array $domains): void
     exec('restorecon -R ' . escapeshellarg(STATIC_RUN . "/$username") . ' 2>/dev/null');
 
     $text = staticConfig($username, $domains);
-    $changed = @file_get_contents($conf) !== $text;
+    $previous = (string) @file_get_contents($conf);
+    $changed = $previous !== $text;
+    // A HUP that nginx rejects (cache zones moved) still "succeeds" for
+    // systemctl and leaves the old config running, so restart when the
+    // cache zones change; a reload is enough for anything else.
+    $zoneLines = fn(string $c) => preg_grep('/^\s*proxy_cache_path /', explode("\n", $c));
+    $zonesChanged = $changed && array_values($zoneLines($previous)) !== array_values($zoneLines($text));
     if ($changed) {
         file_put_contents("$conf.new", $text);
         exec('runuser -u ' . escapeshellarg($lu) . ' -- /usr/sbin/nginx -t -q -c ' . escapeshellarg("$conf.new") . ' 2>&1', $out, $code);
@@ -1520,6 +1526,8 @@ function staticServerSync(string $username, string $lu, array $domains): void
     exec('systemctl is-active --quiet ' . escapeshellarg($unit), $o, $active);
     if ($active !== 0) {
         run('systemctl enable --now ' . escapeshellarg($unit));
+    } elseif ($zonesChanged) {
+        run('systemctl restart ' . escapeshellarg($unit));
     } elseif ($changed) {
         run('systemctl reload ' . escapeshellarg($unit));
     }
@@ -1538,9 +1546,14 @@ function staticConfig(string $username, array $domains): string
     $alt = implode('|', array_map(fn($d) => preg_quote($d, '/'), $domains));
     $zones = '';
     $zoneMap = '';
-    foreach (array_values($domains) as $i => $d) {
-        $zones .= "    proxy_cache_path $cache/$d levels=1:2 keys_zone=jp$i:2m max_size=32m inactive=7d use_temp_path=off;\n";
-        $zoneMap .= "        \"~^/var/www/" . preg_quote($d, '/') . "(/|\$)\" jp$i;\n";
+    foreach ($domains as $d) {
+        // Named after the domain, not its position: nginx refuses a reload
+        // that points an existing zone name at another path, so positional
+        // names (jp0, jp1) broke every site of the account when a domain
+        // sorting before the others was added.
+        $zone = 'jp_' . substr(md5($d), 0, 12);
+        $zones .= "    proxy_cache_path $cache/$d levels=1:2 keys_zone=$zone:2m max_size=32m inactive=7d use_temp_path=off;\n";
+        $zoneMap .= "        \"~^/var/www/" . preg_quote($d, '/') . "(/|\$)\" $zone;\n";
     }
     return <<<CONF
     # Managed by JinnPanel (hostpanel-worker staticServerSync) - edits are overwritten.
