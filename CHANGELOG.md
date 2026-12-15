@@ -25,6 +25,15 @@ Upgrade by re-running the installer: it applies `app/migrations/027_api_tokens.s
 - Adding a domain (cPanel > Domains) moved into `DomainService::add`, shared
   with the API.
 
+### Fixed
+- Static files of a domain added to an account that already had others were
+  never served: the account's static server numbered its cache zones by
+  position, so the new domain renamed the others' zones, nginx refused the
+  reload and kept the old config (`systemctl reload` doesn't report that).
+  Zones are now named after their domain. A domain's cache folder owned by
+  another user (as after running nginx by hand as root) is handed back to
+  the account on the next sync.
+
 ## Unreleased - redesign and account basics (2026-11)
 
 Upgrade by re-running the installer: it applies
