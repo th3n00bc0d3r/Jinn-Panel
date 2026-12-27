@@ -5,6 +5,28 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this
 project doesn't yet follow semantic versioning releases (no tags/releases
 have been cut) - entries are grouped by development milestone instead.
 
+## Unreleased - Node.js apps (2026-12)
+
+Upgrade by re-running the installer: it applies `app/migrations/028_nodejs_apps.sql`,
+installs Node.js 22 and 24, and restarts the PHP-FPM pools once (new port rule).
+
+### Added
+- **cPanel > Node.js Apps** (`NodeAppService`, `NodeAppController`): run a
+  Node.js app on a domain/subdomain or a path of one (`/api`), with a
+  startup file, Node.js version (22, 24), mode and environment variables;
+  start, stop, restart, npm install, output log. Each app is a sandboxed
+  systemd unit as the account (`jinnpanel-node-<account>-<id>`, written by
+  the worker's `nodeAppsSync`) on a loopback port of 24000-24999 that Caddy
+  proxies to while the app runs.
+- Packages: **Node.js apps** (default 2) and **memory per app** (default
+  512 MB); feature switch **Node.js apps**.
+
+### Security
+- Ports 24000-24999 can only be bound by the Node.js app they belong to
+  (systemd `SocketBindAllow`/`SocketBindDeny`); the PHP-FPM, cron and npm
+  units may bind none of them, so a stopped app's traffic can't be taken
+  over by another account.
+
 ## Unreleased - provisioning API (2026-11)
 
 Upgrade by re-running the installer: it applies `app/migrations/027_api_tokens.sql`.

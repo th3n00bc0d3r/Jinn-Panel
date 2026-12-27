@@ -29,7 +29,10 @@ health, and what to do when something breaks. Install and upgrades are in
 | `/var/lib/frankenphp/site-ini/` | Per-domain PHP settings and the page-cache dispatcher |
 | `/etc/jinnpanel/php-fpm/<version>/` | PHP-FPM masters and one pool file per account |
 | `/etc/jinnpanel/static/<account>.conf` | Each account's static file server (nginx) |
-| `/var/lib/jinnpanel/php/<account>/` | An account's private PHP home (sessions, temp files) |
+| `/var/lib/jinnpanel/php/<account>/` | An account's private PHP home (sessions, temp files; also `HOME` and npm cache of its Node.js apps) |
+| `/etc/systemd/system/jinnpanel-node-<account>-<id>.service` | A Node.js app's unit, written by the worker from the panel's database - don't edit |
+| `/etc/jinnpanel/node/<id>.env` | A Node.js app's environment variables (root 0600) |
+| `/usr/local/lib/jinnpanel/node/<major>/bin/` | `node`, `npm`, `npx` of each installed Node.js version (links to `/usr/bin/node-<major>` etc.) |
 | `/var/lib/knot/<zone>.zone`, `/etc/knot/zones.conf` | Zone files and the list of zones Knot loads |
 | `/var/backups/jinnpanel/` | Local backups |
 | `/var/lib/jinnpanel/worker/` | What the root worker writes back (job logs, `live-<service>.log`) |
@@ -71,8 +74,8 @@ any time: `jinnpanel-after-upgrade check`.
 | `/var/www/hostpanel/storage/logs/app.log` | Panel errors (details behind every "something went wrong" message) |
 | `/var/www/hostpanel/storage/logs/migration-<id>.log` | One cPanel migration |
 | `/var/lib/jinnpanel/worker/worker-*.log` | Output of each root job (DNS writes, account syncs, usage, backups) |
-| `/var/www/<domain>/logs/` | A site's PHP errors |
-| `journalctl -u <unit>` | `frankenphp`, `stalwart`, `sftpgo`, `knot`, `mariadb`, `jinnpanel-php-fpm@default`, `jinnpanel-static@<account>`, `hostpanel-worker`, `jinnpanel-migration-<id>`, `jinnpanel-backup-*` |
+| `/var/www/<domain>/logs/` | A site's PHP errors; `node-<id>.log` (a Node.js app's output, rotated over 10-20 MB) and `node-<id>-npm.log` |
+| `journalctl -u <unit>` | `frankenphp`, `stalwart`, `sftpgo`, `knot`, `mariadb`, `jinnpanel-php-fpm@default`, `jinnpanel-static@<account>`, `jinnpanel-node-<account>-<id>`, `jinnpanel-npm-<account>-<id>`, `hostpanel-worker`, `jinnpanel-migration-<id>`, `jinnpanel-backup-*` |
 | `/var/log/fail2ban.log` | SSH bans (`fail2ban-client status sshd`) |
 
 ## The root worker
@@ -271,6 +274,8 @@ curl -sI https://panel.<hostname>/login | head -1    # HTTP/2 200
 | A site answers **503** | The account is suspended | WHM > Accounts > Unsuspend |
 | A site answers **509** | Monthly bandwidth used up | Bigger package, or wait for the month to roll over |
 | Static files 404/502 but PHP works | The account's static server is down | `systemctl status jinnpanel-static@<account>` |
+| A Node.js app's site says **"This application isn't responding"** (502) | The app crashed, is still starting, or doesn't listen on `process.env.PORT` | Its output in cPanel > Node.js Apps (or `/var/www/<domain>/logs/node-<id>.log`); `systemctl status jinnpanel-node-<account>-<id>`. Killed for memory: raise the package's memory per app |
+| A Node.js app's unit is missing or stale | Written by the worker on every account sync | `php-zts /usr/local/bin/hostpanel-worker.php sync-account <id>` |
 | Panel changes don't apply | Worker timer stopped or failing | See [The root worker](#the-root-worker) |
 | Sites show **"File not found."** (PHP-FPM's 404) on `/`, other files fine | FrankenPHP/Caddy upgraded under configs written by an older JinnPanel | Update JinnPanel and re-run the installer; see [After a dnf upgrade](#after-a-dnf-upgrade) |
 | Worker / cron / mail sync fail with `203/EXEC`, `/usr/bin/php` missing | Units written by an older installer; `php-zts-cli` upgrade removed the symlink | Re-run the installer (units use `/usr/bin/php-zts`); `ln -s php-zts /usr/bin/php` meanwhile |

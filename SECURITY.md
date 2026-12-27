@@ -33,8 +33,9 @@ In scope:
   and the other workers - anything that lets an unprivileged input reach
   them unvalidated is high severity.
 - The isolation layer the panel sets up: per-account Linux users, PHP-FPM
-  pools, static file servers, SFTP, Valkey and MySQL users, and the
-  pool agent (`app/runtime/pool-agent.php`).
+  pools, static file servers, Node.js app units (sandbox, port
+  reservation), SFTP, Valkey and MySQL users, and the pool agent
+  (`app/runtime/pool-agent.php`).
 - Generated configuration: vhosts, routing rules translated from
   `.htaccess`, zone files, firewall and listener bindings.
 

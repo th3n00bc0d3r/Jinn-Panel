@@ -46,6 +46,14 @@ $limit = function (string $col, string $label, int $default, int $min, array $o 
                 </div>
             </div>
 
+            <div>
+                <h2 class="section-title mb-3">Node.js apps</h2>
+                <div class="grid gap-5 sm:grid-cols-2">
+                    <?= $limit('max_node_apps', 'Apps', 2, 0, ['hint' => '0 = none. Each app is a Node.js process that runs all the time.']) ?>
+                    <?= $limit('node_memory_mb', 'Memory per app', 512, 64, ['suffix' => 'MB', 'hint' => 'An app that uses more is restarted.']) ?>
+                </div>
+            </div>
+
             <fieldset>
                 <legend class="section-title float-left mb-1 w-full">Features</legend>
                 <p class="clear-both mb-4 text-sm text-muted">What accounts on this package may use. Each account can be switched differently on its own page in Accounts.</p>

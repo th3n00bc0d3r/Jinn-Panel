@@ -133,8 +133,9 @@ order (`docs/ARCHITECTURE.md` explains the *why*):
    applies the schema, builds the Tailwind CSS, generates the one-time
    setup token, publishes the server zone (`dns-bootstrap.php`), installs
    **Valkey** (object cache, loopback), **Cypht** webmail (its own
-   FrankenPHP as user `webmail`), **phpMyAdmin** (its own FrankenPHP) and
-   the timers.
+   FrankenPHP as user `webmail`), **phpMyAdmin** (its own FrankenPHP),
+   **Node.js 22 and 24** (`nodejs`, `nodejs24` and their npm, for
+   cPanel > Node.js Apps) and the timers.
 8. **The root worker** - `hostpanel-worker.timer` runs
    `/usr/local/bin/hostpanel-worker.php` every 5 seconds to carry out
    everything the panel queues (account users and pools, vhosts, zone
@@ -271,7 +272,8 @@ Open to the internet (firewalld):
 Loopback only (never exposed): MariaDB 3306, Stalwart HTTP/JMAP/admin
 8080 and 8443, SFTPGo admin/REST 8090, Valkey 6379, phpMyAdmin 8008,
 Cypht 8009, Caddy's admin API (Unix socket `/run/frankenphp/admin.sock`),
-PHP-FPM and static-server sockets under `/run/`.
+PHP-FPM and static-server sockets under `/run/`, Node.js apps on
+24000-24999 (one port per app; only that app's unit may bind it).
 
 To use Stalwart's or SFTPGo's own web admin, tunnel it over SSH:
 

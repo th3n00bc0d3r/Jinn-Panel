@@ -143,6 +143,15 @@ $router->post('/whm/dns/{id}/delete', ['WhmDnsController', 'destroyZone']);
 
 // cPanel (end user)
 $router->get('/cpanel', ['CpanelDashboardController', 'index']);
+$router->get('/cpanel/nodejs', ['NodeAppController', 'index']);
+$router->post('/cpanel/nodejs', ['NodeAppController', 'store']);
+$router->get('/cpanel/nodejs/{id}', ['NodeAppController', 'show']);
+$router->post('/cpanel/nodejs/{id}', ['NodeAppController', 'update']);
+$router->post('/cpanel/nodejs/{id}/start', ['NodeAppController', 'start']);
+$router->post('/cpanel/nodejs/{id}/stop', ['NodeAppController', 'stop']);
+$router->post('/cpanel/nodejs/{id}/restart', ['NodeAppController', 'restart']);
+$router->post('/cpanel/nodejs/{id}/npm', ['NodeAppController', 'npm']);
+$router->post('/cpanel/nodejs/{id}/delete', ['NodeAppController', 'destroy']);
 $router->get('/cpanel/domains', ['DomainController', 'index']);
 $router->get('/cpanel/domains/{id}', ['DomainController', 'show']);
 $router->post('/cpanel/domains/{id}/docroot', ['DomainController', 'docroot']);

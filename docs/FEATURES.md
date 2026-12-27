@@ -257,6 +257,8 @@ mail, 1 FTP), Business (5 GB, 50 GB/mo, 5, 5, 25, 3) and Reseller (20 GB,
 | Max email accounts | Checked when creating a mailbox. Forwarders don't count. |
 | Max FTP accounts | Checked when creating an SFTP login. |
 | Max accounts (for resellers) | Admin packages only: how many hosting accounts a reseller on this package may create (0 = none). |
+| Node.js apps | Checked when creating an app (0 = none; default 2). |
+| Memory per Node.js app (MB) | Each app's memory limit (systemd `MemoryMax`, no swap; default 512). An app that goes over is killed and restarted. |
 
 **Features** - switched on or off per package (all on for packages made
 before features existed), and per account on top of that:
@@ -265,6 +267,7 @@ before features existed), and per account on top of that:
 |---|---|
 | File Manager | No File Manager (or its editor); SFTP still works. |
 | Cron jobs | No Cron Jobs page, and existing jobs stop running. |
+| Node.js apps | No Node.js Apps page, and existing apps stop (their addresses are served from the site's folder again). |
 | Self-service backups | No Backups page (run, download, restore). The server's daily backup still includes the account. |
 | DNS editor | DNS records are read-only. |
 | Other PHP versions | New domains run on the default PHP; a domain already on another version keeps it but can't switch to a third. |
@@ -472,7 +475,7 @@ OPcache file checks (changed PHP files need Clear cache) and sets
 
 The sidebar, in order: **Dashboard**, **Domains**, **MySQL Databases**,
 **Email Accounts**, **FTP / SFTP**, **DNS Zones**, **File Manager**, **Cron
-Jobs**, **Cache**, **Backups**. Login security is the shield icon.
+Jobs**, **Node.js Apps**, **Cache**, **Backups**. Login security is the shield icon.
 
 ### Dashboard
 
@@ -682,6 +685,38 @@ visitor. Shell commands aren't available. Each run may take 15 minutes; a
 job isn't started again while it's still running. Per job: **Run now**,
 **Pause / Resume**, delete, last run time, exit status and output.
 
+### Node.js Apps
+
+Like cPanel's "Setup Node.js App". An app is:
+
+- **Where it's served** - one of the account's domains or subdomains, and
+  optionally a **path** (`/api`, `/app/v1`). Empty path: the app serves the
+  whole site (PHP, static files and routing rules of that site are out of
+  the way while it runs). A path: `/api` and everything under it goes to the
+  app, with the full path (as cPanel's application URL); the rest stays the
+  site. `/jpanel` and `/.well-known` are reserved. No public ports: apps are
+  only reachable through the site (HTTPS, WebSockets included).
+- **App folder** - inside `/var/www/<domain>/`, not inside the document
+  root (its code and `.env` would be downloadable). Created when missing,
+  with a starter `app.js` in an empty folder.
+- **Startup file** (`.js`, `.mjs`, `.cjs`), **Node.js version** (22 or 24,
+  side by side), **mode** (`NODE_ENV` production/development) and
+  **environment variables** (`NAME=value` lines; stored in a root-only file,
+  not in the unit). `PORT` is set by the server: the app must listen on
+  `process.env.PORT` (`HOST` is `127.0.0.1`).
+
+Per app: **Start / Stop** (stopped = the address is served from the site's
+folder again), **Restart**, **Run npm install** (as the account, its output
+shown; restart afterwards), the app's output (stdout + stderr, also in
+`/var/www/<domain>/logs/node-<id>.log`), status (**Running** = it answers
+on its port), settings (saving restarts it), delete (files stay).
+
+Each app runs as the account's Linux user in its own sandboxed systemd unit:
+read-only system, writes only its site folder and the account's home,
+private `/tmp`, memory per the package, 100% of one CPU, restarted when it
+crashes. Suspending the account stops its apps; deleting a domain deletes
+its apps.
+
 ### Cache
 
 - **Object cache** (Valkey, Redis-compatible) - **Turn on** creates a
@@ -744,8 +779,9 @@ Mail, SFTP and panel traffic aren't counted.
 Checked against the code; none of these exist today.
 
 - **Accounts**: a username or account type can't be changed after creation.
-- **No billing integration** (WHMCS, Blesta, ...) and **no API** for
-  external use - every action is a browser form with a CSRF token.
+- **No ready-made billing module** (WHMCS, Blesta, ...): billing systems
+  and order forms use the WHM-compatible provisioning API (`docs/API.md`),
+  which covers account provisioning only.
 - **One server** - no clustering, no remote DNS secondaries, no DNSSEC.
 - **No app installer** (WordPress, Softaculous-style).
 - No directory password protection (no `htpasswd` UI), no hotlink or IP
@@ -763,4 +799,6 @@ Checked against the code; none of these exist today.
   older logs).
 - **Per-site PHP settings, page cache and extensions** only cover the
   default PHP version.
-- **No Node.js, Python or other app runtimes** - PHP and static files.
+- **Node.js only** among app runtimes (no Python/Ruby), and Node.js apps
+  are served through a site only - no public ports or raw TCP. cPanel's
+  Node.js apps aren't brought over by a migration.

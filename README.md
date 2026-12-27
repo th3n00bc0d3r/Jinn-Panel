@@ -97,6 +97,9 @@ are in [`docs/COMPARISON.md`](docs/COMPARISON.md).
   permissions),
   SFTP accounts, cron jobs, page/static/object caching, backups and
   restores, two-factor sign-in.
+- Node.js apps: on a domain, subdomain or path (`/api`), Node.js 22 or 24,
+  environment variables, npm install, start/stop/restart and output log;
+  each app sandboxed as the account with a memory limit per package.
 
 Screen-by-screen tour: [`docs/FEATURES.md`](docs/FEATURES.md).
 
@@ -150,13 +153,15 @@ secrets).
 - **No app installer and no ready-made billing module** (WHMCS etc.); order
   forms and billing systems can use the WHM-compatible provisioning API
   ([`docs/API.md`](docs/API.md)).
-- No SSH access for customers, no visitor statistics (AWStats-style).
+- No SSH access for customers; visitor statistics are per domain (Stats tab),
+  with no raw access logs or AWStats-style reports.
 - No DNSSEC, custom (uploaded) certificates or per-mailbox quotas.
 - Hard disk quotas cover files only; databases and mail are measured and
   limited by the panel (no new ones), and mail keeps arriving over quota.
 - **SFTP/SCP only**, no plain FTP.
 - **Backups are daily full copies**, not incremental.
-- **PHP only** - no Node.js/Python app hosting.
+- **PHP and Node.js only** - no Python/Ruby app hosting, and Node.js apps
+  are reachable only through a site (no public ports or raw TCP).
 - cPanel migration from backup files is proven on a real cPanel server's
   archives; the live API transfer hasn't been run against a real cPanel
   server yet.

@@ -18,6 +18,7 @@ $limits = [
     ['Databases', Quota::fmtCount($pkg['max_databases'])],
     ['Mailboxes', Quota::fmtCount($pkg['max_email_accounts'])],
     ['SFTP logins', Quota::fmtCount($pkg['max_ftp_accounts'])],
+    ['Node.js apps', Quota::fmtCount($pkg['max_node_apps'] ?? 2) . ((int) ($pkg['max_node_apps'] ?? 2) !== 0 ? ' · ' . Quota::fmtMb($pkg['node_memory_mb'] ?? 512) . ' each' : '')],
 ];
 if ((int) $pkg['max_accounts'] !== 0) {
     $limits[] = ['Accounts (reseller)', Quota::fmtCount($pkg['max_accounts'])];

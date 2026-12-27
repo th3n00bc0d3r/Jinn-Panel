@@ -33,10 +33,14 @@ couldn't confirm it from an official source; it doesn't mean "no".
 | **CPU/RAM limits per account** | ❌ | ⚠️ needs CloudLinux | ? | ✅ cgroups v2 | ? | ? | ? | ? | ? |
 | **Hard disk quotas** | ✅ XFS (opt-in) | ✅ | ? | ✅ | ? | ? | ✅ | ? | ? |
 | **Plain FTP** | ❌ SFTP/SCP only | ✅ (off by default) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Node.js app hosting**² | ✅ domain, subdomain or path; sandboxed per app | ? | ? | ? | ? | ? | ? | ? | ? |
 | **App installer (WordPress etc.)** | ❌ | ⚠️ add-ons | ✅ | ⚠️ add-ons | ✅ | ✅ | ? | ✅ | ✅ |
-| **Billing / WHMCS integration, external API** | ❌ | ✅ | ✅ | ✅ | ? | ? | ✅ | ? | ? |
+| **Billing / WHMCS integration, external API** | ⚠️ WHM-compatible API, no WHMCS module | ✅ | ✅ | ✅ | ? | ? | ✅ | ? | ? |
 | **Paid vendor support** | ❌ community | ✅ | ✅ | ✅ | ⚠️ paid add-ons | ❌ | ? | ❌ | ⚠️ Pro |
 | **Around since**¹ | 2026 | 1990s | early 2000s | early 2000s | ~2017 | ~2018 (VestaCP fork) | 2000s | ~2020 | ~2019 |
+
+² Added to JinnPanel in 2026-12; the other panels haven't been checked
+for it yet (several offer Node.js through an extension or CloudLinux).
 
 ¹ Approximate. CyberPanel, HestiaCP and aaPanel from their GitHub
 repositories' creation dates; the others from general knowledge, not
@@ -90,10 +94,12 @@ conflicting figures, so check it directly.
 
 - **Track record.** cPanel, Plesk and DirectAdmin have been run by hosting
   companies at scale for decades. JinnPanel hasn't.
-- **Resource limits.** No per-account CPU/RAM containment (cgroups, LVE).
-  One busy site can slow down the others.
-- **Ecosystem.** No billing/WHMCS integration, no external API, no
-  one-click app installer, no marketplace.
+- **Resource limits.** No per-account CPU/RAM containment (cgroups, LVE)
+  for PHP; one busy site can slow down the others. (Node.js apps do get a
+  memory limit and one CPU each.)
+- **Ecosystem.** No ready-made WHMCS/Blesta module (billing systems use
+  the WHM-compatible provisioning API), no one-click app installer, no
+  marketplace.
 - **No DNSSEC**, no uploaded (custom) certificates, no per-mailbox
   quotas.
 - **More than one server.** No DNS clustering, no multi-server management,

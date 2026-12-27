@@ -188,7 +188,7 @@ final class PackageController
             }
         }
         Database::app()->prepare(
-            'UPDATE packages SET name = ?, disk_quota_mb = ?, bandwidth_mb = ?, max_domains = ?, max_databases = ?, max_email_accounts = ?, max_ftp_accounts = ?, max_accounts = ?, features = ? WHERE id = ?'
+            'UPDATE packages SET name = ?, ' . implode(', ', array_map(fn($c) => "$c = ?", array_keys(self::LIMITS))) . ', features = ? WHERE id = ?'
         )->execute([$name, ...$v, $features, $pkg['id']]);
         // SFTP logins carry the disk quota; the account runtime picks up the rest.
         $quotaBytes = Quota::bytes($v[0]);
@@ -204,6 +204,14 @@ final class PackageController
             }
         }
         UsageService::applySoon(array_map(fn($m) => (int) $m['id'], $members));
+        // Node.js apps: their memory limit, and whether they may run at all.
+        $nodeChanged = (int) $pkg['node_memory_mb'] !== $v[array_search('node_memory_mb', array_keys(self::LIMITS), true)]
+            || Features::forPackage($pkg)['nodejs'] !== Features::forPackage(['features' => $features])['nodejs'];
+        if ($nodeChanged) {
+            foreach ($members as $m) {
+                AccountRuntime::sync((int) $m['id']);
+            }
+        }
         Flash::ok("Package \"$name\" saved. Its accounts have the new limits and features now, disk quotas within a minute.");
         header('Location: /whm/packages');
         exit;
@@ -213,6 +221,7 @@ final class PackageController
     public const LIMITS = [
         'disk_quota_mb' => 1, 'bandwidth_mb' => 1, 'max_domains' => 1, 'max_databases' => 1,
         'max_email_accounts' => 0, 'max_ftp_accounts' => 0, 'max_accounts' => 0,
+        'max_node_apps' => 0, 'node_memory_mb' => 64,
     ];
 
     /**
@@ -223,7 +232,8 @@ final class PackageController
      */
     private static function limits(array $user): array
     {
-        $defaults = ['disk_quota_mb' => 1024, 'bandwidth_mb' => 10240, 'max_domains' => 1, 'max_databases' => 1, 'max_email_accounts' => 5, 'max_ftp_accounts' => 1, 'max_accounts' => 0];
+        $defaults = ['disk_quota_mb' => 1024, 'bandwidth_mb' => 10240, 'max_domains' => 1, 'max_databases' => 1, 'max_email_accounts' => 5, 'max_ftp_accounts' => 1, 'max_accounts' => 0,
+            'max_node_apps' => 2, 'node_memory_mb' => 512];
         $unlimited = is_array($_POST['unlimited'] ?? null) ? $_POST['unlimited'] : [];
         $out = [];
         foreach (self::LIMITS as $col => $min) {
@@ -266,8 +276,8 @@ final class PackageController
         }
 
         $stmt = Database::app()->prepare(
-            'INSERT INTO packages (owner_id, name, disk_quota_mb, bandwidth_mb, max_domains, max_databases, max_email_accounts, max_ftp_accounts, max_accounts, features)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO packages (owner_id, name, ' . implode(', ', array_keys(self::LIMITS)) . ', features)
+             VALUES (?, ?, ' . implode(', ', array_fill(0, count(self::LIMITS), '?')) . ', ?)'
         );
         $stmt->execute([$user['role'] === 'admin' ? null : $user['id'], $name, ...self::limits($user), Features::fromForm($_POST)]);
 

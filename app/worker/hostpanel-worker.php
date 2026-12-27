@@ -51,6 +51,15 @@ const STATIC_ETC = '/etc/jinnpanel/static';
 const STATIC_RUN = '/run/jinnpanel-static';
 const STATIC_CACHE_DIR = '/var/lib/jinnpanel-static-cache';
 const LINUX_PREFIX = 'jp_';
+// Node.js apps: a unit per app (nodeAppsSync), their environment files, the
+// per-version bin folders (node, npm, npx) and the wrappers install.sh puts in place.
+const SYSTEMD_DIR = '/etc/systemd/system';
+const NODE_ETC = '/etc/jinnpanel/node';
+const NODE_BIN_DIR = '/usr/local/lib/jinnpanel/node';
+const NODE_RUNNER = '/usr/local/lib/jinnpanel/node-run.sh';
+const NODE_NPM_RUNNER = '/usr/local/lib/jinnpanel/node-npm.sh';
+const NODE_PORT_MIN = 24000; // = NodeAppService::PORT_MIN..PORT_MAX; below the
+const NODE_PORT_MAX = 24999; // kernel's ephemeral ports (32768+), so never taken by a client
 // putenv too: with it, LD_PRELOAD + mail() starts arbitrary programs anyway.
 const DEFAULT_DISABLED_FUNCTIONS = 'exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec,dl,putenv';
 // Top-level consts are defined when execution reaches them (unlike functions),
@@ -283,6 +292,12 @@ function runJob(array $job, callable $log): void
             break;
         case 'cron_run':
             cronRunNow((int) ($job['cron_id'] ?? 0), $log);
+            break;
+        case 'node_restart':
+            nodeRestart((int) ($job['app_id'] ?? 0), $log);
+            break;
+        case 'node_npm':
+            nodeNpm((int) ($job['app_id'] ?? 0), $log);
             break;
         case 'backup_restore':
             backupRestoreStart((int) ($job['backup_id'] ?? 0), (array) ($job['parts'] ?? []), $log);
@@ -1235,6 +1250,7 @@ function accountSync(int $userId, callable $log): void
     }
     $siteNames = array_values(array_filter(array_map(fn($r) => strtolower((string) $r['domain_name']), $domains), fn($n) => preg_match(DNS_DOMAIN_RE, $n)));
     staticServerSync($username, $lu, $active ? $siteNames : []);
+    nodeAppsSync($user, $lu, $active, $log);
     $log("account $username synced: " . count($domains) . ' domain(s), pools: ' . (implode(', ', array_keys($byTag)) ?: 'none') . ($active ? '' : ' (suspended)'));
 }
 
@@ -1293,6 +1309,13 @@ function accountRemove(string $username, array $archive, callable $log): void
         }
     }
     staticServerSync($username, $lu, []);
+    $nodeUnits = nodeUnitsOf($username);
+    foreach ($nodeUnits as $unit) {
+        nodeUnitDrop($unit);
+    }
+    if ($nodeUnits) {
+        run('systemctl daemon-reload');
+    }
     $moved = [];
     $dest = '/var/lib/jinnpanel/removed/' . $username . '-' . date('Ymd-His');
     foreach ($archive as $domain) {
@@ -1715,6 +1738,373 @@ function poolConfig(string $username, string $lu, string $tag, array $domains, b
     POOL;
 }
 
+/*
+ * Node.js apps (NodeAppService): one systemd unit per app,
+ * jinnpanel-node-<username>-<id>.service, written from node_apps. Each runs
+ * as the account's Linux user, sandboxed: read-only system, writes only its
+ * site folder and the account's home, private /tmp, memory per the package.
+ * It may bind its own loopback port and no other port of NODE_PORT_MIN..MAX;
+ * the PHP-FPM, cron and npm units may bind none of them (install.sh), so no
+ * other account can take a stopped app's port. Its customer environment
+ * variables go to a root-only file (unit files and `systemctl show` are
+ * readable by everyone).
+ */
+
+/** The account's apps -> units: written, started, stopped, removed. */
+function nodeAppsSync(array $user, string $lu, bool $active, callable $log): void
+{
+    $username = (string) $user['username'];
+    $pdo = appDb();
+    $pkg = null;
+    if (!empty($user['package_id'])) {
+        $p = $pdo->prepare('SELECT * FROM packages WHERE id = ?');
+        $p->execute([(int) $user['package_id']]);
+        $pkg = $p->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+    $featureOn = accountFeature($user, $pkg, 'nodejs');
+    $memory = $pkg !== null && isset($pkg['node_memory_mb']) ? (int) $pkg['node_memory_mb'] : 512;
+    try {
+        $s = $pdo->prepare('SELECT n.*, d.domain_name, d.status AS domain_status FROM node_apps n JOIN domains d ON d.id = n.domain_id WHERE n.user_id = ? ORDER BY n.id');
+        $s->execute([(int) $user['id']]);
+        $apps = $s->fetchAll(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) {
+        $apps = []; // schema without node_apps yet
+    }
+
+    $want = [];
+    foreach ($apps as $app) {
+        try {
+            $want[nodeUnit($username, (int) $app['id'])] = [
+                'app' => $app,
+                'unit' => nodeUnitText($app, $username, $lu, $memory),
+                'env' => nodeEnvText($app),
+                'run' => $active && $featureOn && (int) $app['enabled'] === 1 && $app['domain_status'] === 'active',
+            ];
+        } catch (Throwable $e) {
+            $log("node app #{$app['id']}: " . $e->getMessage() . ' - not run');
+        }
+    }
+
+    $reload = false;
+    foreach (nodeUnitsOf($username) as $unit) {
+        if (!isset($want[$unit])) {
+            nodeUnitDrop($unit);
+            $reload = true;
+        }
+    }
+    @mkdir(NODE_ETC, 0700, true);
+    chmod(NODE_ETC, 0700);
+    $changed = [];
+    foreach ($want as $unit => $w) {
+        $id = (int) $w['app']['id'];
+        $envFile = NODE_ETC . "/$id.env";
+        $unitFile = SYSTEMD_DIR . "/$unit.service";
+        $differs = @file_get_contents($unitFile) !== $w['unit'] || @file_get_contents($envFile) !== $w['env'];
+        if ($differs) {
+            file_put_contents("$envFile.new", $w['env']);
+            chmod("$envFile.new", 0600);
+            rename("$envFile.new", $envFile);
+            file_put_contents("$unitFile.new", $w['unit']);
+            chmod("$unitFile.new", 0644);
+            rename("$unitFile.new", $unitFile);
+            $changed[$unit] = true;
+            $reload = true;
+        }
+    }
+    if ($reload) {
+        run('systemctl daemon-reload');
+    }
+    $running = 0;
+    foreach ($want as $unit => $w) {
+        $svc = escapeshellarg("$unit.service");
+        if (!$w['run']) {
+            exec("systemctl disable --now $svc 2>&1");
+            continue;
+        }
+        nodeAppDir($w['app'], $lu, $log);
+        exec("systemctl is-active --quiet $svc", $o, $code);
+        exec("systemctl is-enabled --quiet $svc", $o, $enabled);
+        if ($enabled !== 0) {
+            run("systemctl enable --quiet $svc");
+        }
+        if ($code !== 0 || isset($changed[$unit])) {
+            exec("systemctl reset-failed $svc 2>/dev/null");
+            run("systemctl restart $svc");
+        }
+        $running++;
+    }
+    if ($want || $reload) {
+        $log("account $username: " . count($want) . ' Node.js app(s), ' . $running . ' running');
+    }
+}
+
+/** Whether an account has a feature: its package's switches, its own overrides on top (Features.php). */
+function accountFeature(array $user, ?array $pkg, string $feature): bool
+{
+    $over = json_decode((string) ($user['feature_overrides'] ?? ''), true);
+    if (is_array($over) && array_key_exists($feature, $over)) {
+        return (bool) $over[$feature];
+    }
+    $set = json_decode((string) ($pkg['features'] ?? ''), true);
+    return is_array($set) && array_key_exists($feature, $set) ? (bool) $set[$feature] : true;
+}
+
+function nodeUnit(string $username, int $id): string
+{
+    if (!preg_match('/^[a-z][a-z0-9_]{1,27}$/', $username) || $id <= 0) {
+        throw new RuntimeException('bad app');
+    }
+    return "jinnpanel-node-$username-$id";
+}
+
+/** @return list<string> the units of an account's apps that exist now */
+function nodeUnitsOf(string $username): array
+{
+    $out = [];
+    foreach (glob(SYSTEMD_DIR . "/jinnpanel-node-$username-*.service") ?: [] as $f) {
+        if (preg_match('/^(jinnpanel-node-' . preg_quote($username, '/') . '-\d+)\.service$/', basename($f), $m)) {
+            $out[] = $m[1];
+        }
+    }
+    return $out;
+}
+
+function nodeUnitDrop(string $unit): void
+{
+    exec('systemctl disable --now ' . escapeshellarg("$unit.service") . ' 2>&1');
+    @unlink(SYSTEMD_DIR . "/$unit.service");
+    if (preg_match('/-(\d+)$/', $unit, $m)) {
+        @unlink(NODE_ETC . "/{$m[1]}.env");
+    }
+}
+
+/**
+ * The app's checked settings. Everything is re-validated here (root writes
+ * the unit): the folder must be inside the domain's site folder, and paths
+ * only of plain characters (no spaces, quotes, %, $ - systemd specifiers).
+ *
+ * @return array{root:string,file:string,log:string,version:string,port:int,path:string,site:string}
+ */
+function nodeAppChecked(array $app): array
+{
+    $domain = strtolower((string) $app['domain_name']);
+    $site = SITES_BASE . "/$domain";
+    $root = (string) $app['app_root'];
+    $file = (string) $app['startup_file'];
+    $rel = '[A-Za-z0-9_][A-Za-z0-9._-]*';
+    $version = (string) $app['node_version'];
+    $port = (int) $app['port'];
+    $path = (string) $app['url_path'];
+    if (!preg_match(DNS_DOMAIN_RE, $domain)
+        || !str_starts_with($root, "$site/") || !preg_match("#^(/$rel){1,16}\$#", substr($root, strlen($site))) || preg_match('#/\.\.?(/|$)#', $root)
+        || !preg_match("#^$rel(/$rel){0,15}\$#", $file) || preg_match('#(^|/)\.\.?(/|$)#', $file) || !preg_match('/\.(js|mjs|cjs)$/', $file)
+        || !preg_match('/^\d{2}$/', $version) || !is_executable(NODE_BIN_DIR . "/$version/bin/node")
+        || $port < NODE_PORT_MIN || $port > NODE_PORT_MAX
+        || ($path !== '' && !preg_match('#^(/[A-Za-z0-9._~-]+){1,8}$#', $path))) {
+        throw new RuntimeException('invalid settings (folder, startup file, Node.js version or port)');
+    }
+    return ['root' => $root, 'file' => $file, 'log' => "$site/logs/node-" . (int) $app['id'] . '.log', 'version' => $version, 'port' => $port, 'path' => $path, 'site' => $site];
+}
+
+/** systemd sandbox settings shared by an app's unit and its npm runs. @return list<string> */
+function nodeSandbox(string $username, string $site): array
+{
+    $home = ACCOUNT_HOME . "/$username";
+    return [
+        'UMask=0027', 'NoNewPrivileges=yes', 'PrivateTmp=yes', 'PrivateDevices=yes',
+        'ProtectSystem=strict', 'ProtectHome=yes', "ReadWritePaths=$site $home",
+        'ProtectKernelTunables=yes', 'ProtectKernelModules=yes', 'ProtectKernelLogs=yes', 'ProtectControlGroups=yes',
+        'ProtectClock=yes', 'ProtectHostname=yes', 'RestrictSUIDSGID=yes', 'RestrictNamespaces=yes', 'RestrictRealtime=yes',
+        'LockPersonality=yes', 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK',
+        'TasksMax=256', 'CPUQuota=100%',
+    ];
+}
+
+function nodeUnitText(array $app, string $username, string $lu, int $memoryMb): string
+{
+    $c = nodeAppChecked($app);
+    $id = (int) $app['id'];
+    $home = ACCOUNT_HOME . "/$username";
+    $bin = NODE_BIN_DIR . "/{$c['version']}/bin";
+    $mode = $app['app_mode'] === 'development' ? 'development' : 'production';
+    $where = strtolower((string) $app['domain_name']) . ($c['path'] !== '' ? $c['path'] : '');
+    $range = NODE_PORT_MIN . '-' . NODE_PORT_MAX;
+    $lines = [
+        '# Managed by JinnPanel (hostpanel-worker nodeAppsSync) - edits are overwritten.',
+        '[Unit]',
+        "Description=JinnPanel Node.js app #$id of $username ($where)",
+        'After=network.target mariadb.service valkey.service',
+        'StartLimitIntervalSec=300',
+        'StartLimitBurst=10',
+        '',
+        '[Service]',
+        'Type=simple',
+        "User=$lu",
+        "Group=$lu",
+        "WorkingDirectory={$c['root']}",
+        "Environment=NODE_ENV=$mode",
+        "Environment=PORT={$c['port']}",
+        'Environment=HOST=127.0.0.1',
+        "Environment=HOME=$home",
+        "Environment=PATH=$bin:/usr/local/bin:/usr/bin:/bin",
+        "Environment=npm_config_cache=$home/.npm",
+        "EnvironmentFile=-" . NODE_ETC . "/$id.env",
+        'ExecStart=' . NODE_RUNNER . " $bin/node {$c['file']} {$c['log']}",
+        'Restart=on-failure',
+        'RestartSec=3',
+        'TimeoutStopSec=15',
+        'KillMode=control-group',
+        ...nodeSandbox($username, $c['site']),
+        "SocketBindAllow=ipv4:tcp:{$c['port']}",
+        "SocketBindAllow=ipv6:tcp:{$c['port']}",
+        "SocketBindDeny=ipv4:tcp:$range",
+        "SocketBindDeny=ipv6:tcp:$range",
+        $memoryMb > 0 ? "MemoryMax={$memoryMb}M" : 'MemoryMax=infinity',
+        $memoryMb > 0 ? 'MemorySwapMax=0' : 'MemorySwapMax=infinity',
+        '',
+        '[Install]',
+        'WantedBy=multi-user.target',
+        '',
+    ];
+    return implode("\n", $lines);
+}
+
+/** The customer's variables, in EnvironmentFile syntax (double quotes: only \ and " are special). */
+function nodeEnvText(array $app): string
+{
+    $vars = json_decode((string) ($app['env_vars'] ?? ''), true);
+    $out = "# Managed by JinnPanel - Node.js app #" . (int) $app['id'] . "\n";
+    foreach (is_array($vars) ? $vars : [] as $k => $v) {
+        $k = (string) $k;
+        $v = (string) $v;
+        if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,63}$/', $k) || in_array(strtoupper($k), ['PORT', 'HOME', 'PATH', 'USER', 'LOGNAME'], true)
+            || strlen($v) > 4096 || preg_match('/[\x00-\x08\x0a-\x1f\x7f]/', $v)) {
+            continue;
+        }
+        $out .= $k . '="' . str_replace(['\\', '"'], ['\\\\', '\\"'], $v) . "\"\n";
+    }
+    return $out;
+}
+
+/**
+ * As the account: the app folder (created when missing) and, in a new
+ * folder, a small starter app - like cPanel does - so the site works at once.
+ */
+function nodeAppDir(array $app, string $lu, callable $log): void
+{
+    $c = nodeAppChecked($app);
+    if (!is_dir($c['site'])) {
+        return;
+    }
+    if (!file_exists($c['root']) && !is_link($c['root'])) {
+        runAs($lu, ['mkdir', '-p', $c['root']]);
+    }
+    if (!is_dir($c['root']) || is_link($c['root'])) {
+        throw new RuntimeException("{$c['root']} is not a folder");
+    }
+    if (!file_exists("{$c['site']}/logs") && !is_link("{$c['site']}/logs")) {
+        runAs($lu, ['mkdir', "{$c['site']}/logs"]);
+    }
+    $start = "{$c['root']}/{$c['file']}";
+    if (!file_exists($start) && !is_link($start) && count(scandir($c['root']) ?: []) <= 2 && !str_contains($c['file'], '/')) {
+        $esm = str_ends_with($c['file'], '.mjs');
+        $code = ($esm ? "import http from 'node:http';\n" : "const http = require('node:http');\n")
+            . "\n// Starter app made by JinnPanel. Replace it with your own: listen on process.env.PORT.\n"
+            . "const server = http.createServer((req, res) => {\n"
+            . "    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });\n"
+            . "    res.end('It works! Node.js ' + process.version + '\\n');\n"
+            . "});\n"
+            . "server.listen(process.env.PORT, process.env.HOST || '127.0.0.1');\n";
+        runAs($lu, ['sh', '-c', 'printf "%s" "$1" > "$2"', 'sh', $code, $start]);
+        $log("node app #{$app['id']}: starter {$c['file']} created");
+    }
+}
+
+/** cPanel > Node.js Apps > Restart. */
+function nodeRestart(int $id, callable $log): void
+{
+    [$app, $user] = nodeAppRow($id);
+    $unit = nodeUnit((string) $user['username'], $id) . '.service';
+    if ((int) $app['enabled'] !== 1 || $user['status'] !== 'active' || !is_file(SYSTEMD_DIR . "/$unit")) {
+        $log("node app #$id is stopped - not restarted");
+        return;
+    }
+    exec('systemctl reset-failed ' . escapeshellarg($unit) . ' 2>/dev/null');
+    run('systemctl restart ' . escapeshellarg($unit));
+    $log("node app #$id restarted");
+}
+
+/**
+ * cPanel > Node.js Apps > Run npm install: in the app folder, as the
+ * account, in its own transient unit with the app's sandbox (and no ports
+ * of the range), at most 20 minutes. Output: logs/node-<id>-npm.log, ending
+ * with "[jinnpanel] npm finished with exit code N" (NodeAppService::npmState).
+ */
+function nodeNpm(int $id, callable $log): void
+{
+    [$app, $user] = nodeAppRow($id);
+    $username = (string) $user['username'];
+    if ($user['status'] !== 'active') {
+        throw new RuntimeException("account $username is suspended");
+    }
+    $lu = linuxUser($username);
+    $c = nodeAppChecked($app);
+    nodeAppDir($app, $lu, $log);
+    $unit = "jinnpanel-npm-$username-$id";
+    exec('systemctl is-active --quiet ' . escapeshellarg("$unit.service"), $o, $code);
+    if ($code === 0) {
+        $log("npm install of node app #$id is already running");
+        return;
+    }
+    exec('systemctl reset-failed ' . escapeshellarg("$unit.service") . ' 2>/dev/null');
+    $home = ACCOUNT_HOME . "/$username";
+    $bin = NODE_BIN_DIR . "/{$c['version']}/bin";
+    $range = NODE_PORT_MIN . '-' . NODE_PORT_MAX;
+    $props = array_merge(nodeSandbox($username, $c['site']), [
+        "User=$lu", "Group=$lu", "WorkingDirectory={$c['root']}", 'MemoryMax=1536M', 'RuntimeMaxSec=1200', 'Nice=10',
+        "SocketBindDeny=ipv4:tcp:$range", "SocketBindDeny=ipv6:tcp:$range",
+        "Environment=HOME=$home", "Environment=PATH=$bin:/usr/local/bin:/usr/bin:/bin", "Environment=npm_config_cache=$home/.npm",
+    ]);
+    $npmLog = "{$c['site']}/logs/node-$id-npm.log";
+    run('systemd-run --quiet --collect --unit=' . escapeshellarg($unit) . ' --description=' . escapeshellarg("JinnPanel npm install for Node.js app #$id of $username")
+        . ' ' . implode(' ', array_map(fn($p) => '--property=' . escapeshellarg($p), $props))
+        . ' ' . escapeshellarg(NODE_NPM_RUNNER) . ' ' . escapeshellarg("$bin/npm") . ' ' . escapeshellarg($npmLog));
+    $log("npm install of node app #$id started");
+}
+
+/** @return array{0:array,1:array} the app (with domain_name) and its account */
+function nodeAppRow(int $id): array
+{
+    $s = appDb()->prepare('SELECT n.*, d.domain_name, d.status AS domain_status FROM node_apps n JOIN domains d ON d.id = n.domain_id WHERE n.id = ?');
+    $s->execute([$id]);
+    $app = $s->fetch(PDO::FETCH_ASSOC) ?: throw new RuntimeException("No Node.js app #$id");
+    $u = appDb()->prepare("SELECT * FROM users WHERE id = ? AND role = 'user'");
+    $u->execute([(int) $app['user_id']]);
+    $user = $u->fetch(PDO::FETCH_ASSOC) ?: throw new RuntimeException("Node.js app #$id has no account");
+    return [$app, $user];
+}
+
+/** Hourly: an app's output log over 20 MB keeps its last MB in .1 and starts again (as the account). */
+function nodeLogsRotate(): void
+{
+    try {
+        $rows = appDb()->query('SELECT n.id, d.domain_name, u.username FROM node_apps n JOIN domains d ON d.id = n.domain_id JOIN users u ON u.id = n.user_id')->fetchAll(PDO::FETCH_ASSOC);
+    } catch (PDOException) {
+        return;
+    }
+    foreach ($rows as $r) {
+        $domain = strtolower((string) $r['domain_name']);
+        if (!preg_match(DNS_DOMAIN_RE, $domain)) {
+            continue;
+        }
+        $file = SITES_BASE . "/$domain/logs/node-" . (int) $r['id'] . '.log';
+        clearstatcache();
+        if (!is_link($file) && is_file($file) && filesize($file) > 20 * 1048576) {
+            runAs(linuxUser((string) $r['username']), ['sh', '-c', 'tail -c 1048576 "$1" > "$1.1" && : > "$1"', 'sh', $file]);
+        }
+    }
+}
+
 /** A migration (or the panel) put files into a site folder: hand them to the owning account. */
 function siteFixOwner(string $domain, callable $log): void
 {
@@ -1836,6 +2226,8 @@ function cronRunNow(int $id, callable $log): void
     }
     exec('systemctl reset-failed ' . escapeshellarg("$unit.service") . ' 2>/dev/null');
     run('systemd-run --quiet --collect --unit=' . escapeshellarg($unit) . ' --description=' . escapeshellarg("JinnPanel cron job #$id (run now)")
+        . ' --property=' . escapeshellarg('SocketBindDeny=ipv4:tcp:' . NODE_PORT_MIN . '-' . NODE_PORT_MAX)
+        . ' --property=' . escapeshellarg('SocketBindDeny=ipv6:tcp:' . NODE_PORT_MIN . '-' . NODE_PORT_MAX)
         . ' ' . escapeshellarg(PHP_BINARY) . ' -d auto_prepend_file= ' . escapeshellarg(CRON_EXEC) . ' ' . $id);
     $log("cron job #$id started");
 }
@@ -1866,6 +2258,11 @@ function periodicTasks(): void
         usageRefresh();
     } catch (Throwable $e) {
         writeOut('worker-periodic.log', '[' . date('c') . '] usage: ' . $e->getMessage() . "\n", true);
+    }
+    try {
+        nodeLogsRotate();
+    } catch (Throwable $e) {
+        writeOut('worker-periodic.log', '[' . date('c') . '] node logs: ' . $e->getMessage() . "\n", true);
     }
     try {
         backupsDue();
