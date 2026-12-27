@@ -17,11 +17,13 @@ return [
         'log' => "[2026-12-27 14:02:11] [jinnpanel] starting dist/main.js with Node.js v24.24.0 on port 24001\n[Nest] 4120  - 12/27/2026, 2:02:12 PM     LOG [NestFactory] Starting Nest application...\n[Nest] 4120  - 12/27/2026, 2:02:12 PM     LOG [InstanceLoader] AppModule dependencies initialized +18ms\n[Nest] 4120  - 12/27/2026, 2:02:12 PM     LOG [NestApplication] Nest application successfully started +3ms",
         'npmLog' => "[2026-12-27 14:01:30] [jinnpanel] npm install in /var/www/acme.test/api\n\nadded 214 packages in 18s\n[jinnpanel] npm finished with exit code 0",
         'npmState' => 0,
+        'scripts' => ['build' => 'nest build', 'start' => 'node dist/main.js', 'start:dev' => 'nest start --watch', 'migrate' => 'typeorm migration:run -d dist/data-source.js'],
         'memoryMb' => 512,
     ],
     'variants' => [
         'down' => ['app' => ['state' => 'down'] + $app, 'log' => "[2026-12-27 14:02:11] [jinnpanel] starting dist/main.js with Node.js v24.24.0 on port 24001\nnode:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module 'express'\nRequire stack:\n- /var/www/acme.test/api/dist/main.js", 'npmLog' => '', 'npmState' => null],
         'stopped' => ['app' => ['state' => 'stopped', 'enabled' => 0, 'url_path' => ''] + $app],
+        'no-scripts' => ['scripts' => []],
         'npm-running' => ['npmState' => 'running', 'npmLog' => "[2026-12-27 14:01:30] [jinnpanel] npm install in /var/www/acme.test/api\n"],
         'npm-failed' => ['npmState' => 1, 'npmLog' => "[2026-12-27 14:01:30] [jinnpanel] npm install in /var/www/acme.test/api\nThere is no package.json in /var/www/acme.test/api - nothing to install.\n[jinnpanel] npm finished with exit code 1"],
     ],

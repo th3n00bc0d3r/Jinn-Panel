@@ -93,7 +93,7 @@ $address = fn(array $a) => $a['domain_name'] . ($a['url_path'] !== '' ? $a['url_
             ]) ?>
             <?= Ui::field('startup_file', 'Startup file', [
                 'mono' => true, 'required' => true, 'value' => Ui::old('startup_file') ?? 'app.js',
-                'hint' => 'In the app folder: app.js, server.js, dist/main.js ...',
+                'hint' => 'In the app folder: app.js, server.js, dist/main.js, .next/standalone/server.js ...',
                 'attrs' => ['autocomplete' => 'off', 'spellcheck' => 'false', 'autocapitalize' => 'off', 'maxlength' => 200],
             ]) ?>
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">

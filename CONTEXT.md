@@ -365,7 +365,9 @@ replaces a tag's set, and a customer record with the same name wins.
   writes `/etc/systemd/system/jinnpanel-node-<user>-<id>.service` and
   `/etc/jinnpanel/node/<id>.env` (root 0600 - unit files and `systemctl
   show` are world-readable), starts/stops/removes units; jobs `node_restart`,
-  `node_npm` (transient `jinnpanel-npm-<user>-<id>`). Wrappers
+  `node_npm` (transient `jinnpanel-npm-<user>-<id>`; with `script`: `npm run`
+  of a package.json script, which also gets the app's env file and
+  `NODE_ENV` - install never does). Wrappers
   `runtime/node-run.sh`, `node-npm.sh` -> `/usr/local/lib/jinnpanel/` run as
   the account (logs opened by the account, never root).
 - Why loopback TCP and not a Unix socket: Caddy is `httpd_t`, the app

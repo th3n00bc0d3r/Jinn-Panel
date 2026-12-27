@@ -36,6 +36,7 @@ final class NodeAppController
             'log' => NodeAppService::tail(NodeAppService::logFile($app)),
             'npmLog' => NodeAppService::tail(NodeAppService::npmLogFile($app)),
             'npmState' => NodeAppService::npmState($app),
+            'scripts' => NodeAppService::scripts($app),
             'memoryMb' => NodeAppService::memoryMb((int) $me['id']),
         ], 'cpanel');
     }
@@ -107,6 +108,19 @@ final class NodeAppController
         self::action($params, function (array $app): void {
             NodeAppService::npmInstall($app);
             Flash::ok('npm install starts within a few seconds - its output appears below. Restart the app when it has finished.');
+        }, '#npm');
+    }
+
+    public static function npmRun(array $params): void
+    {
+        self::action($params, function (array $app): void {
+            $script = (string) ($_POST['script'] ?? '');
+            try {
+                NodeAppService::npmRun($app, $script);
+                Flash::ok("npm run $script starts within a few seconds - its output appears below. Restart the app when it has finished.");
+            } catch (InvalidArgumentException $e) {
+                Flash::error($e->getMessage());
+            }
         }, '#npm');
     }
 

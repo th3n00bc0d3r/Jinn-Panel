@@ -5,6 +5,7 @@
 /** @var string $log the app's output (tail) */
 /** @var string $npmLog */
 /** @var string|int|null $npmState null, 'running' or the exit code */
+/** @var array<string,string> $scripts package.json scripts: name => command */
 /** @var int $memoryMb */
 $id = (int) $app['id'];
 $on = (int) $app['enabled'] === 1;
@@ -73,8 +74,8 @@ $rel = substr((string) $app['app_root'], strlen(VhostService::siteDir((string) $
             <section class="card scroll-mt-20" id="npm" aria-labelledby="npm-title">
                 <div class="card-header">
                     <div class="min-w-0">
-                        <h2 id="npm-title" class="card-title">npm install</h2>
-                        <p class="card-desc">Installs the dependencies in package.json into node_modules, as your account. Restart the app afterwards.</p>
+                        <h2 id="npm-title" class="card-title">npm</h2>
+                        <p class="card-desc">Install the dependencies in package.json, or run one of its scripts (a build, a migration) with the app's environment variables - as your account, up to 20 minutes. Restart the app afterwards.</p>
                     </div>
                     <?php if ($npmState !== 'running'): ?>
                     <form method="post" action="/cpanel/nodejs/<?= $id ?>/npm">
@@ -84,12 +85,23 @@ $rel = substr((string) $app['app_root'], strlen(VhostService::siteDir((string) $
                     <?php endif; ?>
                 </div>
                 <div class="card-body space-y-3">
+                    <?php if ($npmState !== 'running'): ?>
+                    <?php if ($scripts): ?>
+                    <form method="post" action="/cpanel/nodejs/<?= $id ?>/npm-run" class="flex flex-wrap items-end gap-2">
+                        <?= Csrf::field() ?>
+                        <?= Ui::select('script', 'Run a script', array_combine(array_keys($scripts), array_map(fn($n, $c) => mb_strimwidth("$n - $c", 0, 90, '...'), array_keys($scripts), $scripts)), isset($scripts['build']) ? 'build' : null, ['wrap' => 'min-w-0 flex-1']) ?>
+                        <button type="submit" class="btn btn-secondary"><?= icon('play') ?>Run script</button>
+                    </form>
+                    <?php else: ?>
+                    <p class="text-sm text-muted">Scripts from the <code>scripts</code> of package.json (e.g. <code>build</code>) can be run here once the app folder has one.</p>
+                    <?php endif; ?>
+                    <?php endif; ?>
                     <?php if ($npmState === 'running'): ?>
-                    <?= Ui::busy('npm install is running.') ?>
+                    <?= Ui::busy('npm is running.') ?>
                     <?php elseif ($npmState === 0): ?>
-                    <?= Ui::alert('The last npm install finished without errors.', 'success') ?>
+                    <?= Ui::alert('The last npm run finished without errors.', 'success') ?>
                     <?php elseif (is_int($npmState)): ?>
-                    <?= Ui::alert('The last npm install failed (exit code ' . $npmState . ') - see its output.', 'danger') ?>
+                    <?= Ui::alert('The last npm run failed (exit code ' . $npmState . ') - see its output.', 'danger') ?>
                     <?php endif; ?>
                     <?php if ($npmLog !== ''): ?>
                     <pre class="log max-h-80"><?= e($npmLog) ?></pre>

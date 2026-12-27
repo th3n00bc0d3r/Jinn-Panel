@@ -506,6 +506,20 @@ function test_node_paths(): void
     }
 }
 
+function test_node_startup_paths(): void
+{
+    foreach (['app.js', 'dist/main.js', 'index.mjs', 'server.cjs', '.next/standalone/server.js', '.output/server/index.mjs', 'a/.b/c.js'] as $ok) {
+        T::ok(NodeAppService::isStartupPath($ok), "startup file allowed: $ok");
+    }
+    foreach (['', '../app.js', './app.js', 'a/../b.js', '.js', 'a/.js', 'app.ts', 'app.json', '/abs.js', 'a b.js', '.env', 'x/..'] as $bad) {
+        T::ok(!NodeAppService::isStartupPath($bad), "startup file refused: $bad");
+    }
+    T::ok(preg_match(NodeAppService::SCRIPT_RE, 'start:prod') === 1 && preg_match(NodeAppService::SCRIPT_RE, 'db.migrate') === 1, 'script names with : and .');
+    foreach (['-x', '--foo', 'a b', 'a;b', '$(x)', ''] as $bad) {
+        T::ok(preg_match(NodeAppService::SCRIPT_RE, $bad) !== 1, "script name refused: $bad");
+    }
+}
+
 function test_node_vhost_routes(): void
 {
     [$m, $r, $whole] = VhostService::nodeRoutes([['path' => '/app/v1', 'port' => 24003], ['path' => '/api', 'port' => 24001], ['path' => '', 'port' => 24000]]);

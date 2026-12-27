@@ -297,7 +297,7 @@ function runJob(array $job, callable $log): void
             nodeRestart((int) ($job['app_id'] ?? 0), $log);
             break;
         case 'node_npm':
-            nodeNpm((int) ($job['app_id'] ?? 0), $log);
+            nodeNpm((int) ($job['app_id'] ?? 0), isset($job['script']) ? (string) $job['script'] : null, $log);
             break;
         case 'backup_restore':
             backupRestoreStart((int) ($job['backup_id'] ?? 0), (array) ($job['parts'] ?? []), $log);
@@ -1897,7 +1897,7 @@ function nodeAppChecked(array $app): array
     $path = (string) $app['url_path'];
     if (!preg_match(DNS_DOMAIN_RE, $domain)
         || !str_starts_with($root, "$site/") || !preg_match("#^(/$rel){1,16}\$#", substr($root, strlen($site))) || preg_match('#/\.\.?(/|$)#', $root)
-        || !preg_match("#^$rel(/$rel){0,15}\$#", $file) || preg_match('#(^|/)\.\.?(/|$)#', $file) || !preg_match('/\.(js|mjs|cjs)$/', $file)
+        || !preg_match('#^[A-Za-z0-9_.][A-Za-z0-9._-]*(/[A-Za-z0-9_.][A-Za-z0-9._-]*){0,15}$#', $file) || preg_match('#(^|/)\.\.?(/|$)#', $file) || !preg_match('#[^/]\.(js|mjs|cjs)$#', $file)
         || !preg_match('/^\d{2}$/', $version) || !is_executable(NODE_BIN_DIR . "/$version/bin/node")
         || $port < NODE_PORT_MIN || $port > NODE_PORT_MAX
         || ($path !== '' && !preg_match('#^(/[A-Za-z0-9._~-]+){1,8}$#', $path))) {
@@ -2035,13 +2035,20 @@ function nodeRestart(int $id, callable $log): void
 }
 
 /**
- * cPanel > Node.js Apps > Run npm install: in the app folder, as the
- * account, in its own transient unit with the app's sandbox (and no ports
- * of the range), at most 20 minutes. Output: logs/node-<id>-npm.log, ending
- * with "[jinnpanel] npm finished with exit code N" (NodeAppService::npmState).
+ * cPanel > Node.js Apps > Run npm install, or Run script (npm run <script>,
+ * with the app's environment variables - a build needs them; install
+ * doesn't get them, so a NODE_ENV=production can't skip devDependencies):
+ * in the app folder, as the account, in its own transient unit with the
+ * app's sandbox (and no ports of the range), at most 20 minutes. Output:
+ * logs/node-<id>-npm.log, ending with "[jinnpanel] npm finished with exit
+ * code N" (NodeAppService::npmState).
  */
-function nodeNpm(int $id, callable $log): void
+function nodeNpm(int $id, ?string $script, callable $log): void
 {
+    if ($script !== null && !preg_match('/^[A-Za-z0-9_][A-Za-z0-9:._-]{0,63}$/', $script)) {
+        throw new RuntimeException('Invalid npm script name');
+    }
+    $what = $script === null ? 'npm install' : "npm run $script";
     [$app, $user] = nodeAppRow($id);
     $username = (string) $user['username'];
     if ($user['status'] !== 'active') {
@@ -2053,7 +2060,7 @@ function nodeNpm(int $id, callable $log): void
     $unit = "jinnpanel-npm-$username-$id";
     exec('systemctl is-active --quiet ' . escapeshellarg("$unit.service"), $o, $code);
     if ($code === 0) {
-        $log("npm install of node app #$id is already running");
+        $log("npm of node app #$id is already running");
         return;
     }
     exec('systemctl reset-failed ' . escapeshellarg("$unit.service") . ' 2>/dev/null');
@@ -2061,15 +2068,16 @@ function nodeNpm(int $id, callable $log): void
     $bin = NODE_BIN_DIR . "/{$c['version']}/bin";
     $range = NODE_PORT_MIN . '-' . NODE_PORT_MAX;
     $props = array_merge(nodeSandbox($username, $c['site']), [
-        "User=$lu", "Group=$lu", "WorkingDirectory={$c['root']}", 'MemoryMax=1536M', 'RuntimeMaxSec=1200', 'Nice=10',
+        "User=$lu", "Group=$lu", "WorkingDirectory={$c['root']}", 'MemoryMax=2048M', 'MemorySwapMax=0', 'RuntimeMaxSec=1200', 'Nice=10',
         "SocketBindDeny=ipv4:tcp:$range", "SocketBindDeny=ipv6:tcp:$range",
         "Environment=HOME=$home", "Environment=PATH=$bin:/usr/local/bin:/usr/bin:/bin", "Environment=npm_config_cache=$home/.npm",
-    ]);
+    ], $script !== null ? ['Environment=NODE_ENV=' . ($app['app_mode'] === 'development' ? 'development' : 'production'), 'EnvironmentFile=-' . NODE_ETC . "/$id.env"] : []);
     $npmLog = "{$c['site']}/logs/node-$id-npm.log";
-    run('systemd-run --quiet --collect --unit=' . escapeshellarg($unit) . ' --description=' . escapeshellarg("JinnPanel npm install for Node.js app #$id of $username")
+    run('systemd-run --quiet --collect --unit=' . escapeshellarg($unit) . ' --description=' . escapeshellarg("JinnPanel $what for Node.js app #$id of $username")
         . ' ' . implode(' ', array_map(fn($p) => '--property=' . escapeshellarg($p), $props))
-        . ' ' . escapeshellarg(NODE_NPM_RUNNER) . ' ' . escapeshellarg("$bin/npm") . ' ' . escapeshellarg($npmLog));
-    $log("npm install of node app #$id started");
+        . ' ' . escapeshellarg(NODE_NPM_RUNNER) . ' ' . escapeshellarg("$bin/npm") . ' ' . escapeshellarg($npmLog)
+        . ($script !== null ? ' run ' . escapeshellarg($script) : ''));
+    $log("$what of node app #$id started");
 }
 
 /** @return array{0:array,1:array} the app (with domain_name) and its account */

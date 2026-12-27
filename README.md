@@ -98,7 +98,8 @@ are in [`docs/COMPARISON.md`](docs/COMPARISON.md).
   SFTP accounts, cron jobs, page/static/object caching, backups and
   restores, two-factor sign-in.
 - Node.js apps: on a domain, subdomain or path (`/api`), Node.js 22 or 24,
-  environment variables, npm install, start/stop/restart and output log;
+  environment variables, npm install and package.json scripts (builds),
+  start/stop/restart and output log;
   each app sandboxed as the account with a memory limit per package.
 
 Screen-by-screen tour: [`docs/FEATURES.md`](docs/FEATURES.md).

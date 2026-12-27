@@ -151,6 +151,7 @@ $router->post('/cpanel/nodejs/{id}/start', ['NodeAppController', 'start']);
 $router->post('/cpanel/nodejs/{id}/stop', ['NodeAppController', 'stop']);
 $router->post('/cpanel/nodejs/{id}/restart', ['NodeAppController', 'restart']);
 $router->post('/cpanel/nodejs/{id}/npm', ['NodeAppController', 'npm']);
+$router->post('/cpanel/nodejs/{id}/npm-run', ['NodeAppController', 'npmRun']);
 $router->post('/cpanel/nodejs/{id}/delete', ['NodeAppController', 'destroy']);
 $router->get('/cpanel/domains', ['DomainController', 'index']);
 $router->get('/cpanel/domains/{id}', ['DomainController', 'show']);
