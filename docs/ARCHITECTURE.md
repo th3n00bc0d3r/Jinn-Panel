@@ -134,6 +134,25 @@ by `install.sh`):
   `/<domain>` (SFTPGo virtual folders).
 - **Cron.** `jinnpanel-cron` runs as root and starts each PHP job as the
   account's user with the pool's limits (`CronService::phpCommand`).
+- **Node.js apps.** Each app (cPanel > Node.js Apps, `NodeAppService`) is a
+  systemd unit `jinnpanel-node-<name>-<id>` written by the worker
+  (`nodeAppsSync`, part of `accountSync`): `User=jp_<name>`,
+  `ProtectSystem=strict` with only its site folder and the account's home
+  writable, `PrivateTmp`, `ProtectHome`, `NoNewPrivileges`,
+  `MemoryMax` from the package, `CPUQuota=100%`, `TasksMax=256`. It listens
+  on `127.0.0.1:$PORT`, a port of 24000-24999 reserved for it, and Caddy
+  `reverse_proxy`s the site (or a path of it) there while the app is
+  enabled. Not a Unix socket: SELinux doesn't let Caddy (`httpd_t`) connect
+  to a socket of an `unconfined_service_t` process. Instead the kernel
+  guards the ports (cgroup BPF, `SocketBindAllow`/`SocketBindDeny`): an
+  app's unit may bind its own port and no other in the range, and the
+  PHP-FPM pools, cron and npm runs may bind none - so another account can't
+  take a stopped app's port and receive its traffic. Customer environment
+  variables are in `/etc/jinnpanel/node/<id>.env` (root 0600; unit files and
+  `systemctl show` are readable by everyone). The app's output and
+  `npm install` (a transient unit with the same sandbox) are written by
+  wrappers running as the account (`node-run.sh`, `node-npm.sh`), into the
+  site's `logs/`.
 - **Elsewhere.** Caddy's admin API is a Unix socket
   (`/run/frankenphp/admin.sock`, frankenphp only) - on 127.0.0.1:2019 any
   local process could load a new config. `Config.php` is
@@ -299,8 +318,8 @@ visitors.
 
 `SuspensionService` turns an account off everywhere at once: sites answer
 503 and its PHP pools stop, mail logins are refused, SFTP logins disabled,
-MySQL users locked, the Valkey login disabled, cron jobs skipped and its
-panel sessions ended. Unsuspending reverses each step.
+MySQL users locked, the Valkey login disabled, cron jobs skipped, Node.js
+apps stopped and its panel sessions ended. Unsuspending reverses each step.
 
 ## Server Config / Stalwart settings
 
