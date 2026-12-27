@@ -13,7 +13,10 @@
 # docs/OPERATIONS.md "After a dnf upgrade".
 #
 # Problems go to the journal (priority err), /var/lib/jinnpanel/health.txt and
-# an SSH login banner (/etc/motd.d/jinnpanel-health); exit status 1.
+# an SSH login banner (/etc/motd.d/jinnpanel-health). Exit status 1: `check`
+# found any problem, or a `repair` step itself failed. What repair's own check
+# finds is reported but doesn't fail its unit: nothing would clear that state
+# after the problem is gone, and the hourly check covers it.
 set -uo pipefail
 
 MODE=${1:-check}
@@ -60,32 +63,38 @@ check_units() {
     # Run the worker once so a unit that can't even start shows up now, not
     # only when its timer fires.
     systemctl start hostpanel-worker.service >/dev/null 2>&1
+    # The hourly check's own unit is skipped: its last failure is not a problem
+    # of its own, and reporting it would keep the alert alive.
     for u in $(systemctl list-units --failed --plain --no-legend --no-pager '*jinnpanel*' 'hostpanel*' frankenphp.service \
             mariadb.service knot.service stalwart*.service sftpgo.service valkey.service 2>/dev/null | awk '{print $1}'); do
+        [ "$u" = jinnpanel-healthcheck.service ] && continue
         problem "unit $u has failed: $(systemctl show -p Result --value "$u") - journalctl -u $u"
     done
 }
 
 # Every site's home page through the local web server. 503/509 are the
 # suspended / over-bandwidth pages; 404 or a PHP-FPM "File not found." on "/"
-# is the failure this exists for.
+# is the failure this exists for. A 401 with a WWW-Authenticate header is a
+# password-protected site asking for its password: working as intended.
 check_sites() {
-    local f host code body n=0 bad=0 tmp
+    local f host code body n=0 bad=0 tmp hdr
     tmp=$(mktemp)
+    hdr=$(mktemp)
     for f in "$SITES_DIR"/*.caddyfile; do
         [ -e "$f" ] || continue
         host=$(head -n1 "$f" | grep -oE 'https://[^ ,{:]+' | head -n1 | sed 's#https://##')
         [ -n "$host" ] || continue
         n=$((n + 1))
-        code=$(curl -sk -m 20 -o "$tmp" -w '%{http_code}' --resolve "$host:443:127.0.0.1" "https://$host/" 2>/dev/null)
+        code=$(: > "$hdr"; curl -sk -m 20 -D "$hdr" -o "$tmp" -w '%{http_code}' --resolve "$host:443:127.0.0.1" "https://$host/" 2>/dev/null)
         body=$(head -c 200 "$tmp")
+        if [ "$code" = 401 ] && grep -qi '^www-authenticate:' "$hdr"; then continue; fi
         case "$code" in
             2??|3??|503|509) ;;
             *) problem "https://$host/ answers $code${body:+: ${body:0:60}}"; bad=$((bad + 1)); continue ;;
         esac
         [[ "$body" == "File not found."* ]] && { problem "https://$host/ answers PHP-FPM 'File not found.'"; bad=$((bad + 1)); }
     done
-    rm -f "$tmp"
+    rm -f "$tmp" "$hdr"
     say "sites: $n checked, $bad failing"
 }
 
@@ -98,6 +107,7 @@ check_access_log() {
 }
 
 [ "$MODE" = repair ] && repair
+REPAIR_FAILED=${#PROBLEMS[@]}
 case "$MODE" in repair|check) ;; *) echo "Usage: $0 [repair|check]" >&2; exit 2 ;; esac
 
 check_binaries
@@ -123,4 +133,5 @@ fi
     echo "    Re-check: jinnpanel-after-upgrade check   (docs/OPERATIONS.md, After a dnf upgrade)"
     echo
 } > "$MOTD"
+[ "$MODE" = repair ] && [ "$REPAIR_FAILED" -eq 0 ] && exit 0
 exit 1

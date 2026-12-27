@@ -194,7 +194,13 @@ behaviour the panel relies on. The installer guards against this:
   frankenphp. If the config is valid it restarts FrankenPHP; if not it does
   not restart, so the old process keeps serving, and the check reports it.
   It then restarts the PHP-FPM masters and static servers onto the new
-  binaries and runs the full check above.
+  binaries and runs the full check above. The unit itself fails only when
+  one of these steps fails (fix it, then run `systemctl start
+  jinnpanel-after-upgrade`); what the check finds goes to `health.txt` and
+  is re-checked hourly.
+- **Password-protected sites are healthy.** A home page answering 401 with a
+  `WWW-Authenticate` header (HTTP basic auth) passes the check; a 401
+  without one is reported.
 - **Nothing depends on `/usr/bin/php`.** Every unit and installer step runs
   `/usr/bin/php-zts`. The `php` symlink from `php-zts-cli` is deleted on
   every upgrade of that package: the old package's postuninstall script runs
