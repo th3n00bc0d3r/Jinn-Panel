@@ -699,15 +699,19 @@ Like cPanel's "Setup Node.js App". An app is:
 - **App folder** - inside `/var/www/<domain>/`, not inside the document
   root (its code and `.env` would be downloadable). Created when missing,
   with a starter `app.js` in an empty folder.
-- **Startup file** (`.js`, `.mjs`, `.cjs`), **Node.js version** (22 or 24,
+- **Startup file** (`.js`, `.mjs`, `.cjs`; may be in a dot-folder such as
+  `.next/standalone/server.js` or `.output/server/index.mjs`), **Node.js version** (22 or 24,
   side by side), **mode** (`NODE_ENV` production/development) and
   **environment variables** (`NAME=value` lines; stored in a root-only file,
   not in the unit). `PORT` is set by the server: the app must listen on
   `process.env.PORT` (`HOST` is `127.0.0.1`).
 
 Per app: **Start / Stop** (stopped = the address is served from the site's
-folder again), **Restart**, **Run npm install** (as the account, its output
-shown; restart afterwards), the app's output (stdout + stderr, also in
+folder again), **Restart**, **Run npm install**, **Run a script** (one of
+package.json's `scripts`, e.g. `build`, with the app's environment
+variables and `NODE_ENV`; npm install runs without them so devDependencies
+are always installed) - both as the account, up to 20 minutes and 2 GB,
+output shown; restart afterwards - the app's output (stdout + stderr, also in
 `/var/www/<domain>/logs/node-<id>.log`), status (**Running** = it answers
 on its port), settings (saving restarts it), delete (files stay).
 

@@ -14,7 +14,10 @@ installs Node.js 22 and 24, and restarts the PHP-FPM pools once (new port rule).
 - **cPanel > Node.js Apps** (`NodeAppService`, `NodeAppController`): run a
   Node.js app on a domain/subdomain or a path of one (`/api`), with a
   startup file, Node.js version (22, 24), mode and environment variables;
-  start, stop, restart, npm install, output log. Each app is a sandboxed
+  start, stop, restart, npm install, run a package.json script (e.g. a
+  build, with the app's environment variables), output log. The startup
+  file may be in a dot-folder (`.next/standalone/server.js`,
+  `.output/server/index.mjs`). Each app is a sandboxed
   systemd unit as the account (`jinnpanel-node-<account>-<id>`, written by
   the worker's `nodeAppsSync`) on a loopback port of 24000-24999 that Caddy
   proxies to while the app runs.

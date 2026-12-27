@@ -74,7 +74,7 @@ any time: `jinnpanel-after-upgrade check`.
 | `/var/www/hostpanel/storage/logs/app.log` | Panel errors (details behind every "something went wrong" message) |
 | `/var/www/hostpanel/storage/logs/migration-<id>.log` | One cPanel migration |
 | `/var/lib/jinnpanel/worker/worker-*.log` | Output of each root job (DNS writes, account syncs, usage, backups) |
-| `/var/www/<domain>/logs/` | A site's PHP errors; `node-<id>.log` (a Node.js app's output, rotated over 10-20 MB) and `node-<id>-npm.log` |
+| `/var/www/<domain>/logs/` | A site's PHP errors; `node-<id>.log` (a Node.js app's output, rotated over 10-20 MB) and `node-<id>-npm.log` (the last npm install or script run) |
 | `journalctl -u <unit>` | `frankenphp`, `stalwart`, `sftpgo`, `knot`, `mariadb`, `jinnpanel-php-fpm@default`, `jinnpanel-static@<account>`, `jinnpanel-node-<account>-<id>`, `jinnpanel-npm-<account>-<id>`, `hostpanel-worker`, `jinnpanel-migration-<id>`, `jinnpanel-backup-*` |
 | `/var/log/fail2ban.log` | SSH bans (`fail2ban-client status sshd`) |
 
