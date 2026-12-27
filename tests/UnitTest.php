@@ -463,6 +463,59 @@ function test_access_log_stats(): void
     T::same(2, $t[AccessLogStats::OTHER] ?? 0, 'the rest under (other)');
 }
 
+function test_node_env_parsing(): void
+{
+    $env = NodeAppService::parseEnv("# comment\n\nDATABASE_URL=mysql://u:p@localhost/db\nexport API_KEY = \"a b \\\"c\\\"\"\nQUOTED='  spaced  '\nEMPTY=\nURL=https://x.test/?a=1&b=2\n");
+    T::same('mysql://u:p@localhost/db', $env['DATABASE_URL'] ?? null, 'plain value');
+    T::same('a b \"c\"', $env['API_KEY'] ?? null, 'export prefix, outer quotes only');
+    T::same('  spaced  ', $env['QUOTED'] ?? null, 'single quotes keep spaces');
+    T::same('', $env['EMPTY'] ?? null, 'empty value');
+    T::same('https://x.test/?a=1&b=2', $env['URL'] ?? null, '= in the value');
+    foreach (["PORT=80", "path=/x", "1BAD=x", "NO_EQUALS", "A-B=1", "TAB=a\x01b"] as $bad) {
+        $threw = false;
+        try {
+            NodeAppService::parseEnv($bad);
+        } catch (InvalidArgumentException) {
+            $threw = true;
+        }
+        T::ok($threw, 'refused: ' . json_encode($bad));
+    }
+    $back = NodeAppService::parseEnv(NodeAppService::envText(json_encode(['A' => ' x ', 'B' => '"q"', 'C' => 'plain'])));
+    T::same([' x ', '"q"', 'plain'], [$back['A'], $back['B'], $back['C']], 'envText round trip');
+}
+
+function test_node_paths(): void
+{
+    T::same('', NodeAppService::normalisePath(''), 'empty = whole site');
+    T::same('', NodeAppService::normalisePath('/'), '/ = whole site');
+    T::same('/api', NodeAppService::normalisePath('api/'), 'leading slash added, trailing removed');
+    T::same('/app/v1', NodeAppService::normalisePath('/app/v1'), 'nested');
+    foreach (['/jpanel', '/jpanel/x', '/.well-known/acme', '/a b', '/../etc', '/a/./b', '/{x}', '/a*'] as $bad) {
+        $threw = false;
+        try {
+            NodeAppService::normalisePath($bad);
+        } catch (InvalidArgumentException) {
+            $threw = true;
+        }
+        T::ok($threw, "path refused: $bad");
+    }
+    T::ok(NodeAppService::isRelPath('nodeapp'), 'folder');
+    T::ok(NodeAppService::isRelPath('dist/server.js'), 'nested file');
+    foreach (['', '../x', 'a/../b', '.env', 'a/.git', '/abs', 'a b', 'a%n', 'a$b'] as $bad) {
+        T::ok(!NodeAppService::isRelPath($bad), "relative path refused: $bad");
+    }
+}
+
+function test_node_vhost_routes(): void
+{
+    [$m, $r, $whole] = VhostService::nodeRoutes([['path' => '/app/v1', 'port' => 24003], ['path' => '/api', 'port' => 24001], ['path' => '', 'port' => 24000]]);
+    T::same(24000, $whole, 'whole-site app');
+    T::ok(str_contains($m, "@jp_node0 path /app/v1 /app/v1/*\n") && str_contains($m, "@jp_node1 path /api /api/*\n"), 'matchers: the path and below', $m);
+    T::ok(strpos($r, '127.0.0.1:24003') < strpos($r, '127.0.0.1:24001'), 'longest path first (as given)', $r);
+    T::ok(!str_contains($r, '24000'), 'the whole-site app is not a path route');
+    T::same(['', '', null], VhostService::nodeRoutes([]), 'no apps');
+}
+
 // ---------------------------------------------------------------------------
 
 $filter = $argv[1] ?? '';

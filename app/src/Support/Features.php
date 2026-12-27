@@ -9,7 +9,7 @@ declare(strict_types=1);
  * A package without a setting has everything on (packages created before
  * features existed keep working as they did). Turning a feature off stops
  * new use; what already exists stays (a running object cache, aliases,
- * custom PHP versions) - except cron jobs, which stop running.
+ * custom PHP versions) - except cron jobs and Node.js apps, which stop running.
  */
 final class Features
 {
@@ -17,6 +17,7 @@ final class Features
     public const LIST = [
         'file_manager' => ['File Manager', 'Browse, upload, edit and unzip files in the browser.'],
         'cron' => ['Cron jobs', 'Scheduled PHP scripts and URL calls. Off: existing jobs stop running.'],
+        'nodejs' => ['Node.js apps', 'Run Node.js applications on its domains. Off: existing apps stop.'],
         'backups' => ['Self-service backups', 'Back up on demand, download and restore. The server\'s own daily backup includes the account either way.'],
         'dns_editor' => ['DNS editor', 'Add, change and delete DNS records. Off: records are read-only.'],
         'php_versions' => ['Other PHP versions', 'Run a domain on a PHP version other than the default.'],

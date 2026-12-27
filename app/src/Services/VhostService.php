@@ -134,10 +134,17 @@ final class VhostService
         // Every site's requests go to one JSON access log: UsageService
         // counts each account's monthly bandwidth from it.
         $log = "\tlog {\n\t\toutput file " . UsageService::ACCESS_LOG . " {\n\t\t\troll_size 100MiB\n\t\t\troll_keep 3\n\t\t}\n\t\tformat json\n\t}\n";
+        // Node.js apps (cPanel > Node.js Apps) that are running: a path on
+        // the site goes to its app first; an app for the whole site takes
+        // the place of PHP and static files (the site's routing rules too).
+        [$nodeMatchers, $nodeRoutes, $nodeWhole] = self::nodeRoutes(NodeAppService::routesFor($domain));
         $body = match ($offline) {
             'suspended' => "{$log}\theader Retry-After 3600\n\trespond \"This website is temporarily unavailable.\" 503\n",
             'bandwidth' => "{$log}\theader Retry-After 86400\n\trespond \"This website has used up its bandwidth for this month.\" 509\n",
-            default => "{$log}\tencode zstd br gzip\n\troot * {$docroot}\n{$panelHooks}\n{$siteRules}\n\troute {\n\t\t{$guard}\n{$phpBlock}\n\t}\n",
+            default => $nodeWhole !== null
+                ? "{$log}\tencode zstd br gzip\n{$panelHooks}{$nodeMatchers}\n\troute {\n{$nodeRoutes}\t\treverse_proxy 127.0.0.1:{$nodeWhole}\n\t}\n"
+                    . "\thandle_errors 502 {\n\t\theader Retry-After 30\n\t\trespond \"This application isn't responding right now. Please try again in a moment.\" 502\n\t}\n"
+                : "{$log}\tencode zstd br gzip\n\troot * {$docroot}\n{$panelHooks}{$nodeMatchers}\n{$siteRules}\n\troute {\n{$nodeRoutes}\t\t{$guard}\n{$phpBlock}\n\t}\n",
         };
 
         // The domain, its aliases (parked domains) and www. of each.
@@ -168,6 +175,32 @@ final class VhostService
         }
 
         return $docroot;
+    }
+
+    /**
+     * Caddy lines for a site's Node.js apps: named matchers (site level),
+     * the proxy lines for paths (first in the site's route) and the port of
+     * a whole-site app (or null). A path app gets /path and /path/* - the
+     * app sees the full path, like cPanel's application URL.
+     *
+     * @param list<array{path:string,port:int}> $apps
+     * @return array{0:string,1:string,2:?int}
+     */
+    public static function nodeRoutes(array $apps): array
+    {
+        $matchers = '';
+        $routes = '';
+        $whole = null;
+        foreach (array_values($apps) as $i => $a) {
+            $port = (int) $a['port'];
+            if ($a['path'] === '') {
+                $whole = $port;
+                continue;
+            }
+            $matchers .= "\t@jp_node{$i} path {$a['path']} {$a['path']}/*\n";
+            $routes .= "\t\treverse_proxy @jp_node{$i} 127.0.0.1:{$port}\n";
+        }
+        return [$matchers, $routes, $whole];
     }
 
     /**

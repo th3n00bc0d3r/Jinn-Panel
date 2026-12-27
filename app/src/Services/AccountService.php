@@ -243,6 +243,9 @@ final class AccountService
         Database::app()->prepare('UPDATE users SET feature_overrides = ? WHERE id = ?')
             ->execute([Features::overridesFromForm($post), $target['id']]);
         Features::forget();
+        if ($target['role'] === 'user') {
+            AccountRuntime::sync((int) $target['id']); // Node.js apps start or stop with their feature
+        }
     }
 
     /** @return array<string,mixed>|null */
@@ -278,6 +281,11 @@ final class AccountService
             if (!Quota::unlimited($lim) && $u[$k] > $lim) {
                 $out[] = ['what' => $label, 'used' => (string) $u[$k], 'limit' => (string) $lim, 'effect' => 'It keeps them all, but can\'t add more until it is under the limit.'];
             }
+        }
+        $apps = count(NodeAppService::forUser($id));
+        $lim = (int) ($pkg['max_node_apps'] ?? 2);
+        if (!Quota::unlimited($lim) && $apps > $lim) {
+            $out[] = ['what' => 'Node.js apps', 'used' => (string) $apps, 'limit' => (string) $lim, 'effect' => 'Its apps keep running, but it can\'t create more until it is under the limit.'];
         }
         $now = array_replace(Features::forPackage(Quota::package($id)), Features::overrides($target));
         $next = array_replace(Features::forPackage($pkg), Features::overrides($target));

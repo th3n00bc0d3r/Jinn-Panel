@@ -14,7 +14,7 @@ return [
     'data' => [
         'title' => 'acme', 'a' => $a, 'me' => ['id' => 1, 'role' => 'admin', 'username' => 'admin'], 'o' => $o, 'lastAdmin' => false,
         'packages' => sample_packages(),
-        'pkgFeatures' => ['file_manager' => true, 'cron' => true, 'backups' => true, 'dns_editor' => true, 'php_versions' => true, 'aliases' => true, 'routes' => false, 'object_cache' => true, 'database_access' => false, 'ssh_keys' => true],
+        'pkgFeatures' => ['file_manager' => true, 'cron' => true, 'nodejs' => true, 'backups' => true, 'dns_editor' => true, 'php_versions' => true, 'aliases' => true, 'routes' => false, 'object_cache' => true, 'database_access' => false, 'ssh_keys' => true],
         'overrides' => ['database_access' => true, 'backups' => false],
         'alloc' => null,
         'history' => stats_fx_account_history(5120 * 1048576),

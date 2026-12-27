@@ -315,6 +315,7 @@ Restart=on-failure
 WantedBy=multi-user.target
 UNIT
 
+fpm_unit_was=$(sha256sum /etc/systemd/system/jinnpanel-php-fpm@.service 2>/dev/null || true)
 cat > /etc/systemd/system/jinnpanel-php-fpm@.service <<'UNIT'
 [Unit]
 Description=JinnPanel PHP-FPM (%i) - the hosting accounts' PHP
@@ -331,11 +332,19 @@ PrivateTmp=true
 UMask=0022
 Restart=on-failure
 RestartSec=2s
+# The loopback ports of Node.js apps (NodeAppService): only each app's own
+# unit may bind its port, so a site's PHP can't take over a stopped app's.
+SocketBindDeny=ipv4:tcp:24000-24999
+SocketBindDeny=ipv6:tcp:24000-24999
 
 [Install]
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
+# Running pools only get a changed unit (e.g. the port rule) on a restart.
+if [ "$fpm_unit_was" != "$(sha256sum /etc/systemd/system/jinnpanel-php-fpm@.service)" ]; then
+    systemctl try-restart 'jinnpanel-php-fpm@*.service' 2>/dev/null || true
+fi
 
 # /var/www: one folder per site, each owned by its hosting account's Linux
 # user (hostpanel-worker accountSync). frankenphp may create new site
@@ -842,6 +851,29 @@ install -d -m 0755 /usr/local/lib/jinnpanel/pool
 install -m 0644 "$APP_ROOT/runtime/pool-agent.php" "$APP_ROOT/src/Services/FileManagerService.php" \
     "$APP_ROOT/src/Services/ExposureService.php" "$APP_ROOT/src/Services/RoutesService.php" /usr/local/lib/jinnpanel/pool/
 semanage fcontext -a -t httpd_sys_content_t '/usr/local/lib/jinnpanel(/.*)?' 2>/dev/null || true
+
+# Node.js apps (cPanel > Node.js Apps, NodeAppService): Node.js 22 and 24
+# side by side (/usr/bin/node-22, /usr/bin/node-24), a bin folder per major
+# version with node/npm/npx (an app's PATH, so scripts' "node" is its own
+# version), and the wrappers its units run as the account. Each app is a
+# unit the worker writes (jinnpanel-node-<account>-<id>); its environment
+# variables live in /etc/jinnpanel/node (root only).
+dnf -y install nodejs nodejs-npm nodejs24 nodejs24-npm >/dev/null || warn "Could not install Node.js - Node.js apps won't be offered."
+install -d -m 0755 /usr/local/lib/jinnpanel/node
+for bin in /usr/bin/node-[0-9][0-9]; do
+    [ -x "$bin" ] || continue
+    v="${bin##*-}"
+    [ -x "/usr/bin/npm-$v" ] || continue
+    install -d -m 0755 "/usr/local/lib/jinnpanel/node/$v/bin"
+    ln -sfn "$bin" "/usr/local/lib/jinnpanel/node/$v/bin/node"
+    ln -sfn "/usr/bin/npm-$v" "/usr/local/lib/jinnpanel/node/$v/bin/npm"
+    [ -x "/usr/bin/npx-$v" ] && ln -sfn "/usr/bin/npx-$v" "/usr/local/lib/jinnpanel/node/$v/bin/npx"
+done
+install -m 0755 "$APP_ROOT/runtime/node-run.sh" "$APP_ROOT/runtime/node-npm.sh" /usr/local/lib/jinnpanel/
+install -d -m 0700 /etc/jinnpanel/node
+# Started by systemd: plain programs (bin_t), not web content.
+semanage fcontext -a -t bin_t '/usr/local/lib/jinnpanel/node(/.*)?' 2>/dev/null || true
+semanage fcontext -a -t bin_t '/usr/local/lib/jinnpanel/node-(run|npm)\.sh' 2>/dev/null || true
 restorecon -R /usr/local/lib/jinnpanel
 
 # Per-site routing rules (cPanel > Domains > Routes): written by the root
@@ -1203,6 +1235,9 @@ Type=oneshot
 ExecStart=/usr/bin/php-zts -d auto_prepend_file= $APP_ROOT/worker/cron-run.php
 # The jobs are detached children that may run past this oneshot: leave them be.
 KillMode=process
+# Customer scripts may not bind the Node.js apps' ports (NodeAppService).
+SocketBindDeny=ipv4:tcp:24000-24999
+SocketBindDeny=ipv6:tcp:24000-24999
 UNIT
 cat > /etc/systemd/system/jinnpanel-cron.timer <<'UNIT'
 [Unit]

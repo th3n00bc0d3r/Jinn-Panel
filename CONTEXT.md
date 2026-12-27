@@ -351,6 +351,32 @@ replaces a tag's set, and a customer record with the same name wins.
   it was opened). SFTP logins take SSH public keys (`ftp_accounts.public_keys`
   mirrored to SFTPGo `public_keys`).
 
+## Node.js apps (2026-12)
+
+- `node_apps` (migration 028): domain + `url_path` ('' = whole site),
+  `app_root` (inside `/var/www/<domain>/`, never inside the docroot),
+  startup file, `node_version` (major, `/usr/bin/node-<v>`), mode, env vars
+  (JSON), `port` (24000-24999, unique), `enabled`. Packages:
+  `max_node_apps`, `node_memory_mb`; feature `nodejs`.
+- `NodeAppService` holds the rules; changes re-render the site
+  (`VhostService::nodeRoutes`: `reverse_proxy 127.0.0.1:<port>`, path apps
+  first in the route, a whole-site app replaces PHP/static) and queue
+  `account_sync`. The worker's `nodeAppsSync` (called from `accountSync`)
+  writes `/etc/systemd/system/jinnpanel-node-<user>-<id>.service` and
+  `/etc/jinnpanel/node/<id>.env` (root 0600 - unit files and `systemctl
+  show` are world-readable), starts/stops/removes units; jobs `node_restart`,
+  `node_npm` (transient `jinnpanel-npm-<user>-<id>`). Wrappers
+  `runtime/node-run.sh`, `node-npm.sh` -> `/usr/local/lib/jinnpanel/` run as
+  the account (logs opened by the account, never root).
+- Why loopback TCP and not a Unix socket: Caddy is `httpd_t`, the app
+  `unconfined_service_t`, and SELinux denies `connectto` between them.
+  Ports are protected with cgroup BPF instead: each app unit
+  `SocketBindAllow` its port + `SocketBindDeny` the range; the
+  `jinnpanel-php-fpm@`, `jinnpanel-cron` and npm units deny the range.
+  Keep the range below the ephemeral ports (32768+).
+- Status in the panel = a TCP probe of the port (`NodeAppService::state`);
+  npm state = the last line of its log.
+
 ## Production readiness
 
 The security review of 2026-09-30 listed 19 items. Status after the work of
