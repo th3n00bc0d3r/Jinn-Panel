@@ -153,7 +153,8 @@ secrets).
 - **No app installer and no ready-made billing module** (WHMCS etc.); order
   forms and billing systems can use the WHM-compatible provisioning API
   ([`docs/API.md`](docs/API.md)).
-- No SSH access for customers, no visitor statistics (AWStats-style).
+- No SSH access for customers; visitor statistics are per domain (Stats tab),
+  with no raw access logs or AWStats-style reports.
 - No DNSSEC, custom (uploaded) certificates or per-mailbox quotas.
 - Hard disk quotas cover files only; databases and mail are measured and
   limited by the panel (no new ones), and mail keeps arriving over quota.

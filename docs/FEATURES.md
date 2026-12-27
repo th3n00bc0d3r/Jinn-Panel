@@ -779,8 +779,9 @@ Mail, SFTP and panel traffic aren't counted.
 Checked against the code; none of these exist today.
 
 - **Accounts**: a username or account type can't be changed after creation.
-- **No billing integration** (WHMCS, Blesta, ...) and **no API** for
-  external use - every action is a browser form with a CSRF token.
+- **No ready-made billing module** (WHMCS, Blesta, ...): billing systems
+  and order forms use the WHM-compatible provisioning API (`docs/API.md`),
+  which covers account provisioning only.
 - **One server** - no clustering, no remote DNS secondaries, no DNSSEC.
 - **No app installer** (WordPress, Softaculous-style).
 - No directory password protection (no `htpasswd` UI), no hotlink or IP
