@@ -32,6 +32,10 @@ final class NodeAppService
     public const BIN_DIR = '/usr/local/lib/jinnpanel/node';
     private const PATH_RE = '#^(/[A-Za-z0-9._~-]+){1,8}$#';
     private const REL_RE = '#^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*){0,15}$#';
+    /** A startup file may sit in a dot-folder (.next/standalone/server.js, .output/server/index.mjs). */
+    private const FILE_RE = '#^[A-Za-z0-9_.][A-Za-z0-9._-]*(/[A-Za-z0-9_.][A-Za-z0-9._-]*){0,15}$#';
+    /** An npm script name as package.json has them: build, start:prod, db.migrate ... */
+    public const SCRIPT_RE = '/^[A-Za-z0-9_][A-Za-z0-9:._-]{0,63}$/';
     private const ENV_NAME_RE = '/^[A-Za-z_][A-Za-z0-9_]{0,63}$/';
     /** Set by the panel for every app; an app can't override them. */
     public const RESERVED_ENV = ['PORT', 'HOME', 'PATH', 'USER', 'LOGNAME'];
@@ -187,10 +191,41 @@ final class NodeAppService
         SystemWorkerService::enqueue('node-restart-' . (int) $app['id'], ['type' => 'node_restart', 'app_id' => (int) $app['id']]);
     }
 
-    /** npm install in the app folder, as the account (output: npmLog()). */
+    /** npm install in the app folder, as the account (output: npmLogFile()). */
     public static function npmInstall(array $app): void
     {
         SystemWorkerService::enqueue('node-npm-' . (int) $app['id'], ['type' => 'node_npm', 'app_id' => (int) $app['id']]);
+    }
+
+    /** npm run <script> (one of package.json's scripts) in the app folder, as the account, with the app's variables. */
+    public static function npmRun(array $app, string $script): void
+    {
+        if (!preg_match(self::SCRIPT_RE, $script) || !array_key_exists($script, self::scripts($app))) {
+            throw new InvalidArgumentException('Choose one of the scripts in the app\'s package.json.');
+        }
+        SystemWorkerService::enqueue('node-npm-' . (int) $app['id'], ['type' => 'node_npm', 'app_id' => (int) $app['id'], 'script' => $script]);
+    }
+
+    /**
+     * The "scripts" of the app's package.json (name => command), as far as
+     * the panel can read it; [] when there is none.
+     *
+     * @return array<string,string>
+     */
+    public static function scripts(array $app): array
+    {
+        $file = $app['app_root'] . '/package.json';
+        if (is_link($file) || !is_file($file) || (int) filesize($file) > 1048576) {
+            return [];
+        }
+        $json = json_decode((string) @file_get_contents($file), true);
+        $out = [];
+        foreach (is_array($json['scripts'] ?? null) ? $json['scripts'] : [] as $name => $cmd) {
+            if (is_string($name) && is_string($cmd) && preg_match(self::SCRIPT_RE, $name)) {
+                $out[$name] = $cmd;
+            }
+        }
+        return $out;
     }
 
     public static function delete(array $app): void
@@ -258,8 +293,8 @@ final class NodeAppService
         if ($file === '') {
             $file = 'app.js';
         }
-        if (!self::isRelPath($file) || !preg_match('/\.(js|mjs|cjs)$/', $file)) {
-            throw new InvalidArgumentException('The startup file must be a .js, .mjs or .cjs file inside the app folder, e.g. app.js or dist/server.js.');
+        if (!self::isStartupPath($file)) {
+            throw new InvalidArgumentException('The startup file must be a .js, .mjs or .cjs file inside the app folder, e.g. app.js, dist/server.js or .next/standalone/server.js.');
         }
 
         $version = (string) ($in['node_version'] ?? '');
@@ -296,6 +331,13 @@ final class NodeAppService
     public static function isRelPath(string $rel): bool
     {
         return strlen($rel) <= 200 && preg_match(self::REL_RE, $rel) === 1 && !preg_match('#(^|/)\.\.?(/|$)#', $rel);
+    }
+
+    /** A startup file path: like isRelPath, but folders may start with a dot (never . or ..), and it ends in .js/.mjs/.cjs. */
+    public static function isStartupPath(string $file): bool
+    {
+        return strlen($file) <= 200 && preg_match(self::FILE_RE, $file) === 1 && !preg_match('#(^|/)\.\.?(/|$)#', $file)
+            && preg_match('/[^\/]\.(js|mjs|cjs)$/', $file) === 1;
     }
 
     /** Whether $dir is inside the domain's document root as it really is on disk (a docroot reached through a link). */
